@@ -42,7 +42,7 @@ class SalahDialVisualizer extends StatelessWidget {
         : isResting
         ? 'Resting / Gap'
         : switch (currentTier) {
-            PrayerTier.green => 'Optimal time',
+            PrayerTier.green => 'Early',
             PrayerTier.yellow => 'Normal time',
             PrayerTier.red => currentWindow?.prayer == 'Isha'
                 ? 'Past midnight'

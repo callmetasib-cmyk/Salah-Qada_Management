@@ -36,18 +36,37 @@ class LocalDatabase extends _$LocalDatabase {
       );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration {
     return MigrationStrategy(
       onCreate: (Migrator m) async {
         await m.createAll();
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_prayer_records_unique_day '
+          "ON prayer_records (prayer, prayer_day, source) WHERE source != 'manual'",
+        );
       },
       onUpgrade: (Migrator m, int from, int to) async {
-        // Safe forward migrations plan:
-        // When bumping schemaVersion, add incremental table / column alters here
-        // so user's existing prayer and qada records are never lost.
+        if (from < 2) {
+          // Deduplicate non-manual rows before adding the partial unique index,
+          // preferring completed rows, then lowest id.
+          await customStatement(
+            'DELETE FROM prayer_records WHERE id NOT IN ('
+            'SELECT id FROM ('
+            'SELECT id, ROW_NUMBER() OVER ('
+            'PARTITION BY prayer, prayer_day, source '
+            'ORDER BY completed DESC, id ASC'
+            ') AS rn FROM prayer_records WHERE source != \'manual\''
+            ') WHERE rn = 1'
+            ') AND source != \'manual\'',
+          );
+          await customStatement(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_prayer_records_unique_day '
+            "ON prayer_records (prayer, prayer_day, source) WHERE source != 'manual'",
+          );
+        }
       },
     );
   }

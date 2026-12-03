@@ -1,8 +1,10 @@
+import 'package:adhan_dart/adhan_dart.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:salah_qada_tracker/prayer/prayer_schedule.dart';
 import 'package:salah_qada_tracker/prayer/qada_state.dart';
 import 'package:salah_qada_tracker/storage/local_database.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -134,7 +136,7 @@ void main() {
       expect(state.totalPendingQada, 0);
 
       // Mark first launch completed
-      await state.setFirstLaunchCompleted();
+      await state.setFirstLaunchCompleted(startedAt: today);
 
       // Now sync past prayer
       await state.syncWithLiveStatus([fajrWindow], {fajrWindow: PrayerStatus.past});
@@ -158,7 +160,7 @@ void main() {
         city: city,
       );
 
-      await state.setFirstLaunchCompleted();
+      await state.setFirstLaunchCompleted(startedAt: today);
       await state.syncWithLiveStatus([dhuhrWindow], {dhuhrWindow: PrayerStatus.past});
       expect(state.totalPendingQada, 1);
 
@@ -184,7 +186,7 @@ void main() {
         city: city,
       );
 
-      await state.setFirstLaunchCompleted();
+      await state.setFirstLaunchCompleted(startedAt: today);
       await state.syncWithLiveStatus([asrWindow], {asrWindow: PrayerStatus.past});
       expect(state.totalPendingQada, 1);
 
@@ -196,6 +198,206 @@ void main() {
       final history = await state.completedHistory();
       expect(history.length, 1);
       expect(history.single.isQada, isTrue); // Correctly logged as Qada made up!
+    });
+
+    test('plan starting tomorrow defers home pills today and calculates exact pace', () async {
+      // 14 Fajr over 7 days starting tomorrow -> exactly 2/day (not 14/8=2 with weird day count)
+      // 8 Fajr over 7 days starting tomorrow -> ceil(8/7) = 2/day (whereas 8/8 would wrongly be 1/day!)
+      await state.addManualQada('Fajr', count: 8);
+      final now = DateTime.now();
+      final todayDate = DateTime(now.year, now.month, now.day);
+      final tomorrowDate = todayDate.add(const Duration(days: 1));
+      final weekEndFromTomorrow = tomorrowDate.add(const Duration(days: 6)); // 7 days total starting tomorrow
+
+      await state.setTargetCompletionDate(
+        weekEndFromTomorrow,
+        startDate: tomorrowDate,
+      );
+
+      expect(state.isPlanScheduledForToday(), isFalse);
+      expect(state.getScheduledQadaFor('Fajr'), isEmpty);
+      expect(state.getDailyQuotaFor('Fajr'), 2);
+
+      // Tomorrow, the plan becomes active with the exact 7-day pace (ceil(8/7) = 2)
+      expect(state.isPlanScheduledForToday(tomorrowDate), isTrue);
+      expect(state.getDailyQuotaFor('Fajr', nowOverride: tomorrowDate), 2);
+
+      // Reloading from DB preserves startDate and targetDate
+      final reloaded = PrayerTrackerState.forTesting(database);
+      await reloaded.initialize();
+      expect(reloaded.isPlanScheduledForToday(), isFalse);
+      expect(reloaded.getDailyQuotaFor('Fajr'), 2);
+
+      // Switching start to Today updates immediately (ceil(8 / 8) = 1/day)
+      await reloaded.setTargetCompletionDate(
+        weekEndFromTomorrow,
+        startDate: todayDate,
+      );
+      expect(reloaded.isPlanScheduledForToday(), isTrue);
+      expect(reloaded.getScheduledQadaFor('Fajr'), ['Fajr']);
+      expect(reloaded.getDailyQuotaFor('Fajr'), 1);
+    });
+
+    test('isCurrentlyPastIsha detects evening after Isha vs daytime and early morning', () {
+      tzdata.initializeTimeZones();
+      final dhaka = starterCities.firstWhere((c) => c.name == 'Dhaka');
+      final method = dhaka.automaticProfile.method;
+      final madhab = dhaka.automaticProfile.madhab;
+
+      // 14:00 local Dhaka (08:00 UTC) -> before Isha
+      final afternoonDhaka = DateTime.utc(2026, 12, 3, 8, 0);
+      expect(
+        isCurrentlyPastIsha(
+          city: dhaka,
+          now: afternoonDhaka,
+          calculationMethod: method,
+          madhab: madhab,
+        ),
+        isFalse,
+      );
+
+      // 22:00 local Dhaka (16:00 UTC) -> after Isha adhan
+      final nightDhaka = DateTime.utc(2026, 12, 3, 16, 0);
+      expect(
+        isCurrentlyPastIsha(
+          city: dhaka,
+          now: nightDhaka,
+          calculationMethod: method,
+          madhab: madhab,
+        ),
+        isTrue,
+      );
+
+      // 01:00 local Dhaka Dec 4 (19:00 UTC Dec 3) -> new local day before Fajr, should default to Today
+      final earlyMorningDhaka = DateTime.utc(2026, 12, 3, 19, 0);
+      expect(
+        isCurrentlyPastIsha(
+          city: dhaka,
+          now: earlyMorningDhaka,
+          calculationMethod: method,
+          madhab: madhab,
+        ),
+        isFalse,
+      );
+    });
+
+    test('GPS city persistence, nearest starter city fallback, and schedule building', () async {
+      // Nearest starter city checks
+      final nearDhaka = nearestStarterCity(23.75, 90.39);
+      expect(nearDhaka.name, 'Dhaka');
+      expect(nearDhaka.countryCode, 'BD');
+
+      final nearLondon = nearestStarterCity(51.51, -0.10);
+      expect(nearLondon.name, 'London');
+      expect(nearLondon.countryCode, 'GB');
+
+      // Save and restore GPS city from SQLite
+      final gpsCity = PrayerCity(
+        name: 'Chattogram',
+        coordinates: Coordinates(22.3569, 91.7832),
+        timeZone: 'local',
+        countryCode: 'BD',
+        isGps: true,
+      );
+
+      await state.saveGpsCity(gpsCity);
+      final restored = await state.getSavedGpsCity();
+      expect(restored, isNotNull);
+      expect(restored!.name, 'Chattogram');
+      expect(restored.isGps, isTrue);
+      expect(restored.countryCode, 'BD');
+      expect(restored.coordinates.latitude, closeTo(22.3569, 0.0001));
+      expect(restored.coordinates.longitude, closeTo(91.7832, 0.0001));
+
+      // Schedule builds cleanly for GPS city
+      final schedule = buildPrayerWindowSchedule(
+        city: restored,
+        now: DateTime.utc(2026, 12, 3, 12, 0),
+        calculationMethod: restored.automaticProfile.method,
+        madhab: restored.automaticProfile.madhab,
+      );
+      expect(schedule.windows, isNotEmpty);
+
+      // Clearing GPS disables it on next load
+      await state.clearGpsCity();
+      expect(await state.getSavedGpsCity(), isNull);
+    });
+
+    test('onboarding cutoff prevents auto-logging earlier windows from the same day', () async {
+      final city = starterCities.first;
+      final today = DateTime.utc(2026, 12, 3);
+      final fajrWindow = PrayerWindow(
+        prayer: 'Fajr',
+        start: DateTime.utc(2026, 12, 3, 5, 0),
+        end: DateTime.utc(2026, 12, 3, 6, 30),
+        prayerDay: today,
+        islamicMidnight: null,
+        city: city,
+      );
+      final maghribWindow = PrayerWindow(
+        prayer: 'Maghrib',
+        start: DateTime.utc(2026, 12, 3, 17, 0),
+        end: DateTime.utc(2026, 12, 3, 18, 30),
+        prayerDay: today,
+        islamicMidnight: null,
+        city: city,
+      );
+
+      // User completes onboarding at 17:30 UTC (after Fajr ended, before Maghrib ended).
+      await state.setFirstLaunchCompleted(
+        startedAt: DateTime.utc(2026, 12, 3, 17, 30),
+      );
+      await state.syncWithLiveStatus(
+        [fajrWindow, maghribWindow],
+        {
+          fajrWindow: PrayerStatus.past,
+          maghribWindow: PrayerStatus.current,
+        },
+      );
+      expect(state.totalPendingQada, 0);
+
+      // Once Maghrib ends (18:35 UTC), Maghrib IS logged as Qada, Fajr is still skipped.
+      await state.syncWithLiveStatus(
+        [fajrWindow, maghribWindow],
+        {
+          fajrWindow: PrayerStatus.past,
+          maghribWindow: PrayerStatus.past,
+        },
+      );
+      expect(state.totalPendingQada, 1);
+      expect(state.qadaList.single.prayer, 'Maghrib');
+    });
+
+    test('completing plan Qada at 00:48 during yesterday Isha files under yesterday prayer day', () async {
+      final city = starterCities.first;
+      final yesterday = DateTime.utc(2026, 12, 2);
+      final ishaWindow = PrayerWindow(
+        prayer: 'Isha',
+        start: DateTime.utc(2026, 12, 2, 19, 0),
+        end: DateTime.utc(2026, 12, 3, 5, 0),
+        prayerDay: yesterday,
+        islamicMidnight: DateTime.utc(2026, 12, 3, 0, 0),
+        city: city,
+      );
+
+      // Simulated clock at 00:48 on Dec 3 while Dec 2's Isha is still active
+      final lateNightState = PrayerTrackerState.forTesting(
+        database,
+        clock: () => DateTime.utc(2026, 12, 3, 0, 48),
+      );
+      await lateNightState.initialize();
+      await lateNightState.setFirstLaunchCompleted(
+        startedAt: DateTime.utc(2026, 12, 1),
+      );
+      await lateNightState.addManualQada('Isha', count: 3);
+      await lateNightState.syncWithLiveStatus(
+        [ishaWindow],
+        {ishaWindow: PrayerStatus.current},
+      );
+
+      await lateNightState.completePlanQada('Isha', 'Isha', count: 1);
+      expect(lateNightState.getTodayCompletedPlanQadaCount('Isha', 'Isha'), 1);
+      expect(lateNightState.isPlanQadaDoneForToday('Isha', 'Isha'), isTrue);
     });
   });
 }

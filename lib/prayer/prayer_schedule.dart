@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:adhan_dart/adhan_dart.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -107,17 +108,22 @@ class PrayerCity {
     required this.coordinates,
     required this.timeZone,
     required this.countryCode,
+    this.isGps = false,
   });
 
   final String name;
   final Coordinates coordinates;
   final String timeZone;
   final String countryCode;
+  final bool isGps;
 
   PrayerCalculationProfile get automaticProfile =>
       profileForCountry(countryCode);
 
   DateTime toLocalTime(DateTime utcTime) {
+    if (isGps || timeZone == 'local') {
+      return utcTime.toLocal();
+    }
     try {
       return tz.TZDateTime.from(utcTime.toUtc(), tz.getLocation(timeZone));
     } catch (_) {
@@ -715,4 +721,64 @@ PrayerTier? _tierForWindow({
     prayer: window.prayer,
     islamicMidnight: window.islamicMidnight,
   );
+}
+
+/// Returns true when [now] is at or after the start of today's Isha prayer
+/// in [city]'s local calendar day (before midnight rollover).
+bool isCurrentlyPastIsha({
+  required PrayerCity city,
+  required DateTime now,
+  required PrayerCalculationMethod calculationMethod,
+  required Madhab madhab,
+}) {
+  final utcNow = now.toUtc();
+  final schedule = buildPrayerWindowSchedule(
+    city: city,
+    now: utcNow,
+    calculationMethod: calculationMethod,
+    madhab: madhab,
+  );
+  for (final window in schedule.windows) {
+    if (window.prayer == 'Isha' && window.prayerDay == schedule.localDate) {
+      return !utcNow.isBefore(window.start);
+    }
+  }
+  return false;
+}
+
+double haversineDistanceKm(
+  double lat1,
+  double lon1,
+  double lat2,
+  double lon2,
+) {
+  const earthRadiusKm = 6371.0;
+  final dLat = (lat2 - lat1) * math.pi / 180.0;
+  final dLon = (lon2 - lon1) * math.pi / 180.0;
+  final a =
+      math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(lat1 * math.pi / 180.0) *
+          math.cos(lat2 * math.pi / 180.0) *
+          math.sin(dLon / 2) *
+          math.sin(dLon / 2);
+  final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  return earthRadiusKm * c;
+}
+
+PrayerCity nearestStarterCity(double latitude, double longitude) {
+  var best = starterCities.first;
+  var bestDistance = double.infinity;
+  for (final city in starterCities) {
+    final distance = haversineDistanceKm(
+      latitude,
+      longitude,
+      city.coordinates.latitude,
+      city.coordinates.longitude,
+    );
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = city;
+    }
+  }
+  return best;
 }

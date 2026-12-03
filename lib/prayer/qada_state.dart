@@ -1,3 +1,4 @@
+import 'package:adhan_dart/adhan_dart.dart';
 import 'package:flutter/foundation.dart';
 
 import 'prayer_schedule.dart';
@@ -41,23 +42,31 @@ class CompletedPrayer {
 
 class PrayerTrackerState extends ChangeNotifier {
   static final PrayerTrackerState instance = PrayerTrackerState._();
-  PrayerTrackerState._() : _database = LocalDatabase();
+  PrayerTrackerState._() : _database = LocalDatabase(), _clock = DateTime.now;
 
   @visibleForTesting
-  PrayerTrackerState.forTesting(this._database);
+  PrayerTrackerState.forTesting(
+    this._database, {
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Map<String, bool> _completedPrayers = {};
   final List<QadaItem> _qadaList = [];
   final LocalDatabase _database;
+  final DateTime Function() _clock;
   bool _isInitialized = false;
   bool _isSyncing = false;
   Future<void>? _initialization;
 
   DateTime? _targetCompletionDate;
+  DateTime? _planStartDate;
+  DateTime? _trackingStartedAt;
+  DateTime? _activePrayerDay;
   final Map<String, String> _customPairings = {}; // Qada prayer -> Assigned Current prayer
   final Map<String, int> _todayCompletedPlanQada = {}; // Track completed count for: 'YYYY-MM-DD_currentPrayer_qadaPrayer' -> count
 
   DateTime? get targetCompletionDate => _targetCompletionDate;
+  DateTime? get planStartDate => _planStartDate;
   Map<String, String> get customPairings => Map.unmodifiable(_customPairings);
 
   List<QadaItem> get qadaList => List.unmodifiable(_qadaList);
@@ -142,8 +151,16 @@ class PrayerTrackerState extends ChangeNotifier {
     }
 
     final targetDateStr = await _database.getSetting('qada_target_date');
-    if (targetDateStr != null) {
+    if (targetDateStr != null && targetDateStr.isNotEmpty) {
       _targetCompletionDate = DateTime.tryParse(targetDateStr);
+    }
+    final planStartDateStr = await _database.getSetting('qada_plan_start_date');
+    if (planStartDateStr != null && planStartDateStr.isNotEmpty) {
+      _planStartDate = DateTime.tryParse(planStartDateStr);
+    }
+    final trackingStartedStr = await _database.getSetting('tracking_started_at');
+    if (trackingStartedStr != null && trackingStartedStr.isNotEmpty) {
+      _trackingStartedAt = DateTime.tryParse(trackingStartedStr)?.toUtc();
     }
     const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
     for (final p in prayers) {
@@ -175,12 +192,25 @@ class PrayerTrackerState extends ChangeNotifier {
     return _customPairings[qadaPrayer] ?? qadaPrayer;
   }
 
-  Future<void> setTargetCompletionDate(DateTime? targetDate) async {
+  Future<void> setTargetCompletionDate(
+    DateTime? targetDate, {
+    DateTime? startDate,
+  }) async {
     _targetCompletionDate = targetDate;
     if (targetDate == null) {
+      _planStartDate = null;
       await _database.setSetting('qada_target_date', '');
+      await _database.setSetting('qada_plan_start_date', '');
     } else {
       await _database.setSetting('qada_target_date', targetDate.toIso8601String());
+      if (startDate != null) {
+        final normalizedStart = DateTime(startDate.year, startDate.month, startDate.day);
+        _planStartDate = normalizedStart;
+        await _database.setSetting(
+          'qada_plan_start_date',
+          normalizedStart.toIso8601String(),
+        );
+      }
     }
     notifyListeners();
   }
@@ -196,29 +226,63 @@ class PrayerTrackerState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Effective start date (date-only UTC) for quota math: max(today, _planStartDate).
+  DateTime _effectiveStartDateFor(DateTime now) {
+    final today = DateTime.utc(now.year, now.month, now.day);
+    if (_planStartDate == null) return today;
+    final start = DateTime.utc(
+      _planStartDate!.year,
+      _planStartDate!.month,
+      _planStartDate!.day,
+    );
+    return start.isAfter(today) ? start : today;
+  }
+
+  String _currentDayKey() {
+    if (_activePrayerDay != null) {
+      return _activePrayerDay!.toIso8601String().substring(0, 10);
+    }
+    final local = _clock().toLocal();
+    return DateTime.utc(local.year, local.month, local.day)
+        .toIso8601String()
+        .substring(0, 10);
+  }
+
+  bool isPlanScheduledForToday([DateTime? nowOverride]) {
+    if (_planStartDate == null) return true;
+    final now = nowOverride ?? _clock();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final start = DateTime.utc(
+      _planStartDate!.year,
+      _planStartDate!.month,
+      _planStartDate!.day,
+    );
+    return !today.isBefore(start);
+  }
+
   int getPendingCountFor(String prayer) {
     return _qadaList.where((item) => !item.isMadeUp && item.prayer == prayer).length;
   }
 
-  int getDailyQuotaFor(String qadaPrayer) {
+  int getDailyQuotaFor(String qadaPrayer, {DateTime? nowOverride}) {
     final pending = getPendingCountFor(qadaPrayer);
     if (pending == 0) return 0;
     if (_targetCompletionDate == null) return 1;
 
-    final now = DateTime.now();
-    final nowDate = DateTime(now.year, now.month, now.day);
-    final targetDate = DateTime(
+    final now = nowOverride ?? _clock();
+    final startDate = _effectiveStartDateFor(now);
+    final targetDate = DateTime.utc(
       _targetCompletionDate!.year,
       _targetCompletionDate!.month,
       _targetCompletionDate!.day,
     );
-    final remainingDays = targetDate.difference(nowDate).inDays + 1;
+    final remainingDays = targetDate.difference(startDate).inDays + 1;
     if (remainingDays <= 0) return pending;
     return (pending / remainingDays).ceil().clamp(1, pending);
   }
 
   int getTodayCompletedPlanQadaCount(String currentPrayer, String qadaPrayer) {
-    final todayStr = DateTime.now().toLocal().toIso8601String().substring(0, 10);
+    final todayStr = _currentDayKey();
     return _todayCompletedPlanQada['${todayStr}_${currentPrayer}_$qadaPrayer'] ?? 0;
   }
 
@@ -232,9 +296,11 @@ class PrayerTrackerState extends ChangeNotifier {
   List<String> getScheduledQadaFor(String currentPrayer) {
     const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
     final result = <String>[];
+    final activeToday = isPlanScheduledForToday();
     for (final qadaPrayer in prayers) {
       if (getAssignedCurrentPrayer(qadaPrayer) == currentPrayer) {
-        if (getPendingCountFor(qadaPrayer) > 0 || getTodayCompletedPlanQadaCount(currentPrayer, qadaPrayer) > 0) {
+        if (getTodayCompletedPlanQadaCount(currentPrayer, qadaPrayer) > 0 ||
+            (activeToday && getPendingCountFor(qadaPrayer) > 0)) {
           result.add(qadaPrayer);
         }
       }
@@ -266,6 +332,39 @@ class PrayerTrackerState extends ChangeNotifier {
 
   Future<String?> getSelectedCity() => _database.getSetting('selected_city');
 
+  Future<void> saveGpsCity(PrayerCity city) async {
+    await _database.setSetting('use_gps_location', 'true');
+    await _database.setSetting('gps_city_name', city.name);
+    await _database.setSetting('gps_lat', city.coordinates.latitude.toString());
+    await _database.setSetting('gps_lng', city.coordinates.longitude.toString());
+    await _database.setSetting('gps_country_code', city.countryCode);
+  }
+
+  Future<void> clearGpsCity() {
+    return _database.setSetting('use_gps_location', 'false');
+  }
+
+  Future<PrayerCity?> getSavedGpsCity() async {
+    final enabled = await _database.getSetting('use_gps_location');
+    if (enabled != 'true') return null;
+    final name = await _database.getSetting('gps_city_name');
+    final latStr = await _database.getSetting('gps_lat');
+    final lngStr = await _database.getSetting('gps_lng');
+    final countryCode = await _database.getSetting('gps_country_code');
+    final lat = double.tryParse(latStr ?? '');
+    final lng = double.tryParse(lngStr ?? '');
+    if (name == null || name.isEmpty || lat == null || lng == null) {
+      return null;
+    }
+    return PrayerCity(
+      name: name,
+      coordinates: Coordinates(lat, lng),
+      timeZone: 'local',
+      countryCode: (countryCode == null || countryCode.isEmpty) ? 'US' : countryCode,
+      isGps: true,
+    );
+  }
+
   Future<void> setSettingsMode(String mode) {
     return _database.setSetting('settings_mode', mode);
   }
@@ -290,8 +389,14 @@ class PrayerTrackerState extends ChangeNotifier {
     return value == 'true';
   }
 
-  Future<void> setFirstLaunchCompleted() {
-    return _database.setSetting('first_launch_completed', 'true');
+  Future<void> setFirstLaunchCompleted({DateTime? startedAt}) async {
+    final cutoff = (startedAt ?? _clock()).toUtc();
+    _trackingStartedAt = cutoff;
+    await _database.setSetting('first_launch_completed', 'true');
+    await _database.setSetting(
+      'tracking_started_at',
+      cutoff.toIso8601String(),
+    );
   }
 
   Future<void> resetTodayCompletions() async {
@@ -455,10 +560,18 @@ class PrayerTrackerState extends ChangeNotifier {
       // Clean start: don't auto-log Qada until onboarding is completed or dismissed
       return;
     }
+    if (displayWindows.isNotEmpty) {
+      _activePrayerDay = displayWindows.first.prayerDay;
+    }
     var changed = false;
     for (final window in displayWindows) {
       final status = statuses[window];
       if (status == PrayerStatus.past) {
+        if (_trackingStartedAt != null &&
+            !window.end.isAfter(_trackingStartedAt!)) {
+          // Do not auto-log windows that ended before onboarding completed.
+          continue;
+        }
         final key = _prayerKey(window.prayer, window.prayerDay);
         final isDone = _completedPrayers[key] ?? false;
         final dateStr = window.prayerDay.toIso8601String().substring(0, 10);
@@ -501,7 +614,7 @@ class PrayerTrackerState extends ChangeNotifier {
     }
     await _markRelatedPrayerDone(item);
 
-    final todayStr = DateTime.now().toLocal().toIso8601String().substring(0, 10);
+    final todayStr = _currentDayKey();
     final assignedCurrent = getAssignedCurrentPrayer(item.prayer);
     final key = '${todayStr}_${assignedCurrent}_${item.prayer}';
     _todayCompletedPlanQada[key] = (_todayCompletedPlanQada[key] ?? 0) + 1;

@@ -97,4 +97,40 @@ void main() {
     await database.setSetting('settings_mode', 'automatic');
     expect(await database.getSetting('settings_mode'), 'automatic');
   });
+
+  test('partial unique index prevents duplicate non-manual rows while allowing manual bulk Qada', () async {
+    final database = LocalDatabase(NativeDatabase.memory());
+    addTearDown(database.closeDatabase);
+
+    // Multiple manual rows with same (prayer, prayerDay, source) are allowed
+    await database.insertRecord(
+      prayer: 'Fajr',
+      prayerDay: 'unknown',
+      source: 'manual',
+      createdAt: DateTime.utc(2026, 12, 3),
+    );
+    await database.insertRecord(
+      prayer: 'Fajr',
+      prayerDay: 'unknown',
+      source: 'manual',
+      createdAt: DateTime.utc(2026, 12, 3),
+    );
+
+    // Non-manual duplicate (current / automatic) is rejected by unique index
+    await database.insertRecord(
+      prayer: 'Dhuhr',
+      prayerDay: '2026-12-03',
+      source: 'current',
+      createdAt: DateTime.utc(2026, 12, 3),
+    );
+    await expectLater(
+      database.insertRecord(
+        prayer: 'Dhuhr',
+        prayerDay: '2026-12-03',
+        source: 'current',
+        createdAt: DateTime.utc(2026, 12, 3),
+      ),
+      throwsException,
+    );
+  });
 }

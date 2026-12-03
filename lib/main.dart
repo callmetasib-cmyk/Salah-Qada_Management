@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
+import 'prayer/location_service.dart';
 import 'prayer/prayer_schedule.dart';
 import 'prayer/prayer_tier.dart';
 import 'prayer/qada_state.dart';
@@ -376,6 +377,7 @@ class _AppShellState extends State<AppShell> {
   Future<void> _loadLocalState() async {
     final tracker = PrayerTrackerState.instance;
     await tracker.initialize();
+    final savedGpsCity = await tracker.getSavedGpsCity();
     final cityName = await tracker.getSelectedCity();
     final modeName = await tracker.getSettingsMode();
     final methodName = await tracker.getCalculationMethod();
@@ -383,7 +385,8 @@ class _AppShellState extends State<AppShell> {
     if (!mounted) return;
 
     final matches = starterCities.where((item) => item.name == cityName);
-    final city = matches.isEmpty ? null : matches.first;
+    final manualCity = matches.isEmpty ? null : matches.first;
+    final city = savedGpsCity ?? manualCity;
     final mode = PrayerSettingsMode.values
         .where((item) => item.name == modeName)
         .firstOrNull;
@@ -401,6 +404,41 @@ class _AppShellState extends State<AppShell> {
       if (method != null) _manualCalculationMethod = method;
       if (madhab != null) _manualMadhab = madhab;
     });
+
+    if (savedGpsCity != null) {
+      unawaited(_refreshGpsSilently(savedGpsCity));
+    }
+  }
+
+  Future<void> _refreshGpsSilently(PrayerCity previousGps) async {
+    final result = await LocationService.detectCurrentCity(
+      requestPermission: false,
+    );
+    final detected = result.city;
+    if (detected == null || !mounted) return;
+
+    final movedKm = haversineDistanceKm(
+      previousGps.coordinates.latitude,
+      previousGps.coordinates.longitude,
+      detected.coordinates.latitude,
+      detected.coordinates.longitude,
+    );
+    if (movedKm > 5 || detected.name != previousGps.name) {
+      await PrayerTrackerState.instance.saveGpsCity(detected);
+      if (mounted && _selectedCity.isGps) {
+        setState(() => _selectedCity = detected);
+      }
+    }
+  }
+
+  Future<void> _applyCityChange(PrayerCity city) async {
+    setState(() => _selectedCity = city);
+    if (city.isGps) {
+      await PrayerTrackerState.instance.saveGpsCity(city);
+    } else {
+      await PrayerTrackerState.instance.clearGpsCity();
+      await PrayerTrackerState.instance.setSelectedCity(city.name);
+    }
   }
 
   @override
@@ -410,13 +448,13 @@ class _AppShellState extends State<AppShell> {
         city: _selectedCity,
         calculationMethod: _selectedCalculationMethod,
         madhab: _selectedMadhab,
-        onCityChanged: (city) async {
-          setState(() => _selectedCity = city);
-          await PrayerTrackerState.instance.setSelectedCity(city.name);
-          await PrayerTrackerState.instance.resetTodayCompletions();
-        },
+        onCityChanged: _applyCityChange,
       ),
-      const QadaScreen(),
+      QadaScreen(
+        city: _selectedCity,
+        calculationMethod: _selectedCalculationMethod,
+        madhab: _selectedMadhab,
+      ),
       const HistoryScreen(),
       SettingsScreen(
         themeMode: widget.themeMode,
@@ -426,11 +464,7 @@ class _AppShellState extends State<AppShell> {
         selectedCalculationMethod: _selectedCalculationMethod,
         selectedMadhab: _selectedMadhab,
         automaticProfile: _automaticProfile,
-        onCityChanged: (city) async {
-          setState(() => _selectedCity = city);
-          await PrayerTrackerState.instance.setSelectedCity(city.name);
-          await PrayerTrackerState.instance.resetTodayCompletions();
-        },
+        onCityChanged: _applyCityChange,
         onSettingsModeChanged: (mode) {
           setState(() => _settingsMode = mode);
           unawaited(PrayerTrackerState.instance.setSettingsMode(mode.name));
@@ -583,6 +617,8 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
     final tracker = PrayerTrackerState.instance;
     var step = 0; // 0: Select City, 1: Check Today's Prayers
     var selectedCity = widget.city;
+    var isDetectingGps = false;
+    String? gpsNotice;
     var pastPrayers = <PrayerWindow>[];
     final checkedPrayers = <PrayerWindow, bool>{};
 
@@ -592,6 +628,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setWizardState) {
           if (step == 0) {
+            final theme = Theme.of(context);
             return AlertDialog(
               title: const Text('Welcome to Salah & Qada'),
               content: Column(
@@ -601,11 +638,69 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                   const Text(
                     'Where are you located? We will use this to calculate your exact local prayer times.',
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: isDetectingGps
+                          ? null
+                          : () async {
+                              setWizardState(() {
+                                isDetectingGps = true;
+                                gpsNotice = null;
+                              });
+                              final result =
+                                  await LocationService.detectCurrentCity();
+                              if (!dialogContext.mounted) return;
+                              setWizardState(() {
+                                isDetectingGps = false;
+                                if (result.city != null) {
+                                  selectedCity = result.city!;
+                                  gpsNotice =
+                                      'Detected: ${selectedCity.name} (${selectedCity.countryCode})';
+                                } else {
+                                  gpsNotice = _locationErrorMessage(
+                                    result.failure,
+                                  );
+                                }
+                              });
+                            },
+                      icon: isDetectingGps
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location_rounded, size: 18),
+                      label: Text(
+                        isDetectingGps
+                            ? 'Detecting location...'
+                            : 'Use my current location (GPS)',
+                      ),
+                    ),
+                  ),
+                  if (gpsNotice != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      gpsNotice!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: selectedCity.isGps
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
                   DropdownButtonFormField<PrayerCity>(
-                    initialValue: selectedCity,
+                    key: ValueKey(selectedCity.isGps ? 'gps' : selectedCity.name),
+                    initialValue: selectedCity.isGps ? null : selectedCity,
+                    hint: selectedCity.isGps
+                        ? Text('${selectedCity.name} (GPS)')
+                        : null,
                     decoration: const InputDecoration(
-                      labelText: 'Select your city',
+                      labelText: 'Or choose a city manually',
                       border: OutlineInputBorder(),
                     ),
                     items: starterCities.map((city) {
@@ -618,6 +713,7 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                       if (newCity != null) {
                         setWizardState(() {
                           selectedCity = newCity;
+                          gpsNotice = null;
                         });
                       }
                     },
@@ -630,7 +726,12 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                     // Apply selected city
                     widget.onCityChanged?.call(selectedCity);
                     _controller.city = selectedCity;
-                    await tracker.setSelectedCity(selectedCity.name);
+                    if (selectedCity.isGps) {
+                      await tracker.saveGpsCity(selectedCity);
+                    } else {
+                      await tracker.clearGpsCity();
+                      await tracker.setSelectedCity(selectedCity.name);
+                    }
 
                     // Recompute schedule for the selected city
                     final windows = _controller.state.displayWindows;
@@ -820,11 +921,18 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.location_on_outlined, size: 18, color: theme.colorScheme.primary),
+                          Icon(
+                            widget.city.isGps
+                                ? Icons.my_location_rounded
+                                : Icons.location_on_outlined,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '${widget.city.name} · ${widget.calculationMethod.name} · '
+                              '${widget.city.name}${widget.city.isGps ? ' (GPS)' : ''} · '
+                              '${widget.calculationMethod.name} · '
                               '${widget.madhab == Madhab.hanafi ? 'Hanafi' : 'Standard'}',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
@@ -1029,7 +1137,7 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-class _CitySelector extends StatelessWidget {
+class _CitySelector extends StatefulWidget {
   const _CitySelector({
     required this.selectedCity,
     required this.onCityChanged,
@@ -1039,17 +1147,70 @@ class _CitySelector extends StatelessWidget {
   final ValueChanged<PrayerCity> onCityChanged;
 
   @override
+  State<_CitySelector> createState() => _CitySelectorState();
+}
+
+class _CitySelectorState extends State<_CitySelector> {
+  bool _isDetecting = false;
+
+  @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selectedCity = widget.selectedCity;
+
     return Card(
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         shape: const Border(),
         collapsedShape: const Border(),
-        leading: const Icon(Icons.location_city_outlined),
+        leading: Icon(
+          selectedCity.isGps
+              ? Icons.my_location_rounded
+              : Icons.location_city_outlined,
+          color: selectedCity.isGps ? theme.colorScheme.primary : null,
+        ),
         title: const Text('City / Location', style: TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text(selectedCity.name),
+        subtitle: Text(
+          selectedCity.isGps ? '${selectedCity.name} (GPS)' : selectedCity.name,
+        ),
         children: [
+          ListTile(
+            dense: true,
+            leading: Icon(
+              Icons.my_location_rounded,
+              color: theme.colorScheme.primary,
+              size: 20,
+            ),
+            title: Text(
+              selectedCity.isGps
+                  ? 'Refresh current GPS location'
+                  : 'Use current location (GPS)',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            subtitle: Text(
+              selectedCity.isGps
+                  ? 'Active: ${selectedCity.name} (${selectedCity.coordinates.latitude.toStringAsFixed(2)}, ${selectedCity.coordinates.longitude.toStringAsFixed(2)})'
+                  : 'Automatically detect your exact coordinates',
+              style: const TextStyle(fontSize: 11),
+            ),
+            trailing: _isDetecting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    selectedCity.isGps ? Icons.refresh_rounded : Icons.gps_fixed_rounded,
+                    color: theme.colorScheme.primary,
+                    size: 20,
+                  ),
+            onTap: _isDetecting ? null : () => _detectAndApplyGps(context),
+          ),
+          const Divider(height: 1, indent: 16, endIndent: 16),
           ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -1057,19 +1218,19 @@ class _CitySelector extends StatelessWidget {
             separatorBuilder: (context, index) => const Divider(height: 1, indent: 16, endIndent: 16),
             itemBuilder: (context, index) {
               final city = starterCities[index];
-              final isSelected = city.name == selectedCity.name;
+              final isSelected = !selectedCity.isGps && city.name == selectedCity.name;
               return ListTile(
                 dense: true,
                 title: Text(
                   city.name,
                   style: TextStyle(
                     fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                    color: isSelected ? Theme.of(context).colorScheme.primary : null,
+                    color: isSelected ? theme.colorScheme.primary : null,
                   ),
                 ),
                 subtitle: Text(city.timeZone, style: const TextStyle(fontSize: 11)),
                 trailing: isSelected
-                    ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.primary, size: 20)
+                    ? Icon(Icons.check_circle, color: theme.colorScheme.primary, size: 20)
                     : null,
                 onTap: isSelected ? null : () => _confirmCitySwitch(context, city),
               );
@@ -1078,6 +1239,65 @@ class _CitySelector extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _detectAndApplyGps(BuildContext context) async {
+    setState(() => _isDetecting = true);
+    final result = await LocationService.detectCurrentCity();
+    if (!mounted) return;
+    setState(() => _isDetecting = false);
+
+    if (result.city != null) {
+      widget.onCityChanged(result.city!);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Location updated to ${result.city!.name} (GPS)'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!context.mounted) return;
+    final failure = result.failure;
+    final needsSettings = failure == LocationFailureReason.servicesDisabled ||
+        failure == LocationFailureReason.permissionDeniedForever;
+
+    if (needsSettings) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Location Access Needed'),
+          content: Text(_locationErrorMessage(failure)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                if (failure == LocationFailureReason.servicesDisabled) {
+                  await LocationService.openLocationSettings();
+                } else {
+                  await LocationService.openAppSettings();
+                }
+              },
+              child: const Text('Open Settings'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_locationErrorMessage(failure)),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _confirmCitySwitch(
@@ -1108,10 +1328,21 @@ class _CitySelector extends StatelessWidget {
     );
 
     if (confirmed == true) {
-      onCityChanged(newCity);
+      widget.onCityChanged(newCity);
     }
   }
 }
+
+String _locationErrorMessage(LocationFailureReason? reason) => switch (reason) {
+  LocationFailureReason.servicesDisabled =>
+    'Location services are turned off. Please enable GPS in your device settings.',
+  LocationFailureReason.permissionDenied =>
+    'Location permission was denied. You can choose a city manually or try again.',
+  LocationFailureReason.permissionDeniedForever =>
+    'Location permission is permanently denied. Please enable it in app settings.',
+  LocationFailureReason.unavailable || null =>
+    'Could not determine your GPS location right now. Please try again or pick a city.',
+};
 
 class _CalculationSelector extends StatelessWidget {
   const _CalculationSelector({
@@ -1182,7 +1413,7 @@ class _CalculationSelector extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 child: Text(
                   settingsMode == PrayerSettingsMode.automatic
-                      ? 'Recommended for ${selectedCity.name}: '
+                      ? 'Suggested for ${selectedCity.name}: '
                             '${automaticProfile.method.name}, '
                             '${_madhabLabel(automaticProfile.madhab)} Asr.'
                       : 'Select a calculation method and Asr juristic school below.',
@@ -1281,7 +1512,16 @@ class _CalculationSelector extends StatelessWidget {
 }
 
 class QadaScreen extends StatelessWidget {
-  const QadaScreen({super.key});
+  const QadaScreen({
+    super.key,
+    this.city,
+    this.calculationMethod,
+    this.madhab,
+  });
+
+  final PrayerCity? city;
+  final PrayerCalculationMethod? calculationMethod;
+  final Madhab? madhab;
 
   @override
   Widget build(BuildContext context) {
@@ -1378,7 +1618,22 @@ class QadaScreen extends StatelessWidget {
                             ),
                             const Spacer(),
                             TextButton.icon(
-                              onPressed: () => _showPlanSetupDialog(context, tracker),
+                              onPressed: () {
+                                final isAfterIsha = city != null &&
+                                    calculationMethod != null &&
+                                    madhab != null &&
+                                    isCurrentlyPastIsha(
+                                      city: city!,
+                                      now: _prayerClock(),
+                                      calculationMethod: calculationMethod!,
+                                      madhab: madhab!,
+                                    );
+                                _showPlanSetupDialog(
+                                  context,
+                                  tracker,
+                                  isAfterIsha: isAfterIsha,
+                                );
+                              },
                               icon: const Icon(Icons.tune, size: 16),
                               label: Text(
                                 tracker.targetCompletionDate == null ? 'Set Target' : 'Edit Plan',
@@ -1395,15 +1650,28 @@ class QadaScreen extends StatelessWidget {
                         else ...[
                           Builder(
                             builder: (context) {
-                              final nowDate = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+                              final now = _prayerClock();
+                              final nowDate = DateTime(now.year, now.month, now.day);
+                              final startsFuture = !tracker.isPlanScheduledForToday(now) &&
+                                  tracker.planStartDate != null;
+                              final effectiveStart = startsFuture
+                                  ? DateTime(
+                                      tracker.planStartDate!.year,
+                                      tracker.planStartDate!.month,
+                                      tracker.planStartDate!.day,
+                                    )
+                                  : nowDate;
                               final targetDate = DateTime(
                                 tracker.targetCompletionDate!.year,
                                 tracker.targetCompletionDate!.month,
                                 tracker.targetCompletionDate!.day,
                               );
-                              final remaining = targetDate.difference(nowDate).inDays + 1;
+                              final remaining = targetDate.difference(effectiveStart).inDays + 1;
+                              final startPrefix = startsFuture
+                                  ? 'Starts tomorrow (${_formatDate(effectiveStart)}) · '
+                                  : '';
                               return Text(
-                                'Target: ${_formatDate(tracker.targetCompletionDate!)} ($remaining days remaining)',
+                                '${startPrefix}Target: ${_formatDate(tracker.targetCompletionDate!)} ($remaining days)',
                                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                               );
                             },
@@ -1644,12 +1912,48 @@ Future<void> _showCreateQadaDialog(
 
 Future<void> _showPlanSetupDialog(
   BuildContext context,
-  PrayerTrackerState tracker,
-) async {
-  DateTime selectedDate = tracker.targetCompletionDate ??
-      DateTime.now().add(const Duration(days: 180));
+  PrayerTrackerState tracker, {
+  bool isAfterIsha = false,
+}) async {
+  final initialNow = _prayerClock();
+  final todayDate = DateTime(initialNow.year, initialNow.month, initialNow.day);
+  final tomorrowDate = todayDate.add(const Duration(days: 1));
+
+  final savedStart = tracker.planStartDate == null
+      ? null
+      : DateTime(
+          tracker.planStartDate!.year,
+          tracker.planStartDate!.month,
+          tracker.planStartDate!.day,
+        );
+  final hasFutureSavedStart = savedStart != null && savedStart.isAfter(todayDate);
+
+  // Soft hybrid default: pre-select Tomorrow if saved for tomorrow OR if past Isha.
+  var startFromTomorrow = hasFutureSavedStart || isAfterIsha;
+  var initialStart = startFromTomorrow ? tomorrowDate : todayDate;
+
+  DateTime selectedDate;
+  if (tracker.targetCompletionDate != null) {
+    final savedTarget = DateTime(
+      tracker.targetCompletionDate!.year,
+      tracker.targetCompletionDate!.month,
+      tracker.targetCompletionDate!.day,
+    );
+    selectedDate = savedTarget.isBefore(initialStart) ? initialStart : savedTarget;
+  } else {
+    selectedDate = initialStart.add(const Duration(days: 179));
+  }
+
   final pairings = Map<String, String>.from(tracker.customPairings);
   const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+  const presetDurations = [
+    (label: '1 Week', days: 7),
+    (label: '1 Month', days: 30),
+    (label: '3 Months', days: 90),
+    (label: '6 Months', days: 180),
+    (label: '1 Year', days: 365),
+    (label: '2 Years', days: 730),
+  ];
 
   await showDialog<void>(
     context: context,
@@ -1657,10 +1961,9 @@ Future<void> _showPlanSetupDialog(
       builder: (context, setDialogState) {
         final theme = Theme.of(context);
         final isDark = theme.brightness == Brightness.dark;
-        final now = DateTime.now();
-        final nowDate = DateTime(now.year, now.month, now.day);
+        final startDate = startFromTomorrow ? tomorrowDate : todayDate;
         final targetDate = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
-        final days = targetDate.difference(nowDate).inDays + 1;
+        final days = targetDate.difference(startDate).inDays + 1;
 
         // Check if any current prayer has > 2 Qada assigned to it per day
         var hasBurnoutRisk = false;
@@ -1689,87 +1992,89 @@ Future<void> _showPlanSetupDialog(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Select a target timeframe to pace yourself comfortably.',
+                  'Select a start day and target timeframe to pace yourself comfortably.',
                   style: TextStyle(fontSize: 13, color: Colors.grey),
                 ),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
+                Row(
                   children: [
-                    ActionChip(
-                      label: const Text('1 Week'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
-                      ),
-                      onPressed: () {
-                        setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 7));
-                        });
-                      },
+                    const Text(
+                      'Start Plan:',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
-                    ActionChip(
-                      label: const Text('1 Month'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
+                    const Spacer(),
+                    SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      onPressed: () {
+                      segments: const [
+                        ButtonSegment(
+                          value: false,
+                          label: Text('Today', style: TextStyle(fontSize: 12)),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          label: Text('Tomorrow', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                      selected: {startFromTomorrow},
+                      onSelectionChanged: (selection) {
+                        final nextTomorrow = selection.first;
+                        if (nextTomorrow == startFromTomorrow) return;
                         setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 30));
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      label: const Text('3 Months'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
-                      ),
-                      onPressed: () {
-                        setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 90));
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      label: const Text('6 Months'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
-                      ),
-                      onPressed: () {
-                        setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 180));
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      label: const Text('1 Year'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
-                      ),
-                      onPressed: () {
-                        setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 365));
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      label: const Text('2 Years'),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      side: BorderSide(
-                        color: isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000),
-                      ),
-                      onPressed: () {
-                        setDialogState(() {
-                          selectedDate = DateTime.now().add(const Duration(days: 730));
+                          final delta = nextTomorrow ? 1 : -1;
+                          final nextStart = nextTomorrow ? tomorrowDate : todayDate;
+                          final shifted = targetDate.add(Duration(days: delta));
+                          startFromTomorrow = nextTomorrow;
+                          selectedDate = shifted.isBefore(nextStart) ? nextStart : shifted;
                         });
                       },
                     ),
                   ],
+                ),
+                if (isAfterIsha) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    "It's past Isha, so starting tomorrow is pre-selected.",
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: presetDurations.map((preset) {
+                    final isSelected = days == preset.days;
+                    return ActionChip(
+                      label: Text(
+                        preset.label,
+                        style: TextStyle(
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected ? theme.colorScheme.primary : null,
+                        ),
+                      ),
+                      backgroundColor: isSelected
+                          ? theme.colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.12)
+                          : null,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      side: BorderSide(
+                        color: isSelected
+                            ? theme.colorScheme.primary
+                            : (isDark ? const Color(0x33FFFFFF) : const Color(0x1F000000)),
+                      ),
+                      onPressed: () {
+                        setDialogState(() {
+                          selectedDate = startDate.add(Duration(days: preset.days - 1));
+                        });
+                      },
+                    );
+                  }).toList(),
                 ),
                 const SizedBox(height: 12),
                 ListTile(
@@ -1779,14 +2084,16 @@ Future<void> _showPlanSetupDialog(
                     'Target Date: ${_formatDate(selectedDate)}',
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                   ),
-                  subtitle: Text('$days day(s) total'),
+                  subtitle: Text(
+                    '${startFromTomorrow ? 'Starts tomorrow (${_formatDate(tomorrowDate)})' : 'Starts today'} · $days day(s) total',
+                  ),
                   trailing: TextButton(
                     onPressed: () async {
                       final picked = await showDatePicker(
                         context: context,
-                        initialDate: selectedDate,
-                        firstDate: DateTime.now().add(const Duration(days: 1)),
-                        lastDate: DateTime.now().add(const Duration(days: 3650)),
+                        initialDate: targetDate.isBefore(startDate) ? startDate : targetDate,
+                        firstDate: startDate,
+                        lastDate: todayDate.add(const Duration(days: 3650)),
                       );
                       if (picked != null) {
                         setDialogState(() {
@@ -1914,7 +2221,11 @@ Future<void> _showPlanSetupDialog(
             ),
             FilledButton(
               onPressed: () async {
-                await tracker.setTargetCompletionDate(selectedDate);
+                final startDate = startFromTomorrow ? tomorrowDate : todayDate;
+                await tracker.setTargetCompletionDate(
+                  selectedDate,
+                  startDate: startDate,
+                );
                 for (final p in prayers) {
                   await tracker.setPrayerPairing(p, pairings[p] ?? p);
                 }
@@ -2609,7 +2920,7 @@ class _PrayerCard extends StatelessWidget {
   };
 
   String _tierLabel(PrayerStatus status, PrayerTier? tier) => switch (tier) {
-    PrayerTier.green => 'Optimal',
+    PrayerTier.green => 'Early',
     PrayerTier.yellow => 'Normal',
     PrayerTier.red => prayer.prayer == 'Isha' ? 'Past midnight' : 'Ending soon',
     null => status == PrayerStatus.past ? 'Past' : 'Upcoming',

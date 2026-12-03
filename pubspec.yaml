@@ -38,6 +38,8 @@ dependencies:
   drift: ^2.35.4
   drift_flutter: ^0.3.1
   timezone: ^0.10.1
+  geolocator: ^14.1.2
+  geocoding: ^5.0.1
 
 dev_dependencies:
   flutter_test:
