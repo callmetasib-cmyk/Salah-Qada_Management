@@ -2,7 +2,13 @@ import 'package:adhan_dart/adhan_dart.dart';
 import 'package:flutter/foundation.dart';
 
 import 'prayer_schedule.dart';
+import '../reminders/reminder_planner.dart';
 import '../storage/local_database.dart';
+
+enum QadaPlanMode {
+  fixedDeadline,
+  steadyPace,
+}
 
 class QadaItem {
   QadaItem({
@@ -62,15 +68,52 @@ class PrayerTrackerState extends ChangeNotifier {
   DateTime? _planStartDate;
   DateTime? _trackingStartedAt;
   DateTime? _activePrayerDay;
+  QadaPlanMode _planMode = QadaPlanMode.fixedDeadline;
+  ReminderSettings _reminderSettings = const ReminderSettings();
   final Map<String, String> _customPairings = {}; // Qada prayer -> Assigned Current prayer
+  final Map<String, int> _steadyPaceByPrayer = {};
   final Map<String, int> _todayCompletedPlanQada = {}; // Track completed count for: 'YYYY-MM-DD_currentPrayer_qadaPrayer' -> count
 
   DateTime? get targetCompletionDate => _targetCompletionDate;
   DateTime? get planStartDate => _planStartDate;
+  ReminderSettings get reminderSettings => _reminderSettings;
+  QadaPlanMode get planMode => _planMode;
   Map<String, String> get customPairings => Map.unmodifiable(_customPairings);
 
   List<QadaItem> get qadaList => List.unmodifiable(_qadaList);
   int get totalPendingQada => _qadaList.where((item) => !item.isMadeUp).length;
+
+  DateTime? get estimatedCompletionDate {
+    final targetDate = _targetCompletionDate;
+    if (targetDate == null || _planMode != QadaPlanMode.steadyPace) {
+      return targetDate;
+    }
+
+    var estimate = DateTime(targetDate.year, targetDate.month, targetDate.day);
+    final now = _clock().toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final plannedStart = _planStartDate == null
+        ? today
+        : DateTime(
+            _planStartDate!.year,
+            _planStartDate!.month,
+            _planStartDate!.day,
+          );
+    final startDate = plannedStart.isAfter(today) ? plannedStart : today;
+    const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+    for (final prayer in prayers) {
+      final pending = getPendingCountFor(prayer);
+      if (pending == 0) continue;
+
+      final pace = _steadyPaceByPrayer[prayer] ?? 1;
+      final neededDays = (pending / pace).ceil();
+      final prayerEstimate = startDate.add(Duration(days: neededDays - 1));
+      if (prayerEstimate.isAfter(estimate)) {
+        estimate = prayerEstimate;
+      }
+    }
+    return estimate;
+  }
 
   Future<void> initialize() async {
     if (_isInitialized) return;
@@ -158,17 +201,43 @@ class PrayerTrackerState extends ChangeNotifier {
     if (planStartDateStr != null && planStartDateStr.isNotEmpty) {
       _planStartDate = DateTime.tryParse(planStartDateStr);
     }
+    final planMode = await _database.getSetting('qada_plan_mode');
+    _planMode = planMode == QadaPlanMode.steadyPace.name
+        ? QadaPlanMode.steadyPace
+        : QadaPlanMode.fixedDeadline;
+    const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+    for (final prayer in prayers) {
+      final pace = await _database.getSetting('qada_pace_$prayer');
+      final parsedPace = int.tryParse(pace ?? '');
+      if (parsedPace != null && parsedPace > 0) {
+        _steadyPaceByPrayer[prayer] = parsedPace;
+      }
+    }
     final trackingStartedStr = await _database.getSetting('tracking_started_at');
     if (trackingStartedStr != null && trackingStartedStr.isNotEmpty) {
       _trackingStartedAt = DateTime.tryParse(trackingStartedStr)?.toUtc();
     }
-    const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
     for (final p in prayers) {
       final pairedWith = await _database.getSetting('pairing_$p');
       if (pairedWith != null && pairedWith.isNotEmpty) {
         _customPairings[p] = pairedWith;
       }
     }
+
+    final masterRem = await _database.getSetting('reminder_master');
+    final openedRem = await _database.getSetting('reminder_opened');
+    final endingRem = await _database.getSetting('reminder_ending');
+    final perPrayerRem = <String, bool>{};
+    for (final p in prayers) {
+      final val = await _database.getSetting('reminder_prayer_$p');
+      perPrayerRem[p] = val != 'false';
+    }
+    _reminderSettings = ReminderSettings(
+      masterEnabled: masterRem != 'false',
+      windowOpenedEnabled: openedRem != 'false',
+      endingSoonEnabled: endingRem != 'false',
+      perPrayerEnabled: perPrayerRem,
+    );
 
     // Check today's completed qada to track which planned qadas are done today
     final todayStr = DateTime.now().toLocal().toIso8601String().substring(0, 10);
@@ -195,24 +264,91 @@ class PrayerTrackerState extends ChangeNotifier {
   Future<void> setTargetCompletionDate(
     DateTime? targetDate, {
     DateTime? startDate,
+    QadaPlanMode? mode,
   }) async {
-    _targetCompletionDate = targetDate;
-    if (targetDate == null) {
+    final nextMode = targetDate == null
+        ? QadaPlanMode.fixedDeadline
+        : mode ?? _planMode;
+    final normalizedTarget = targetDate == null
+        ? null
+        : DateTime(targetDate.year, targetDate.month, targetDate.day);
+    final normalizedStart = startDate == null
+        ? _planStartDate
+        : DateTime(startDate.year, startDate.month, startDate.day);
+    final paceNeedsReset = nextMode != _planMode ||
+        !_sameDate(normalizedTarget, _targetCompletionDate) ||
+        !_sameDate(normalizedStart, _planStartDate);
+
+    _targetCompletionDate = normalizedTarget;
+    _planMode = nextMode;
+    if (normalizedTarget == null) {
       _planStartDate = null;
       await _database.setSetting('qada_target_date', '');
       await _database.setSetting('qada_plan_start_date', '');
+      await _database.setSetting('qada_plan_mode', QadaPlanMode.fixedDeadline.name);
+      await _clearSteadyPaces();
     } else {
-      await _database.setSetting('qada_target_date', targetDate.toIso8601String());
-      if (startDate != null) {
-        final normalizedStart = DateTime(startDate.year, startDate.month, startDate.day);
-        _planStartDate = normalizedStart;
+      _planStartDate = normalizedStart;
+      await _database.setSetting('qada_target_date', normalizedTarget.toIso8601String());
+      await _database.setSetting('qada_plan_mode', _planMode.name);
+      if (normalizedStart != null) {
         await _database.setSetting(
           'qada_plan_start_date',
           normalizedStart.toIso8601String(),
         );
       }
+      if (_planMode == QadaPlanMode.steadyPace && paceNeedsReset) {
+        await _saveSteadyPaces(normalizedTarget);
+      } else if (_planMode != QadaPlanMode.steadyPace) {
+        await _clearSteadyPaces();
+      }
     }
     notifyListeners();
+  }
+
+  bool _sameDate(DateTime? first, DateTime? second) {
+    if (first == null || second == null) return first == second;
+    return first.year == second.year &&
+        first.month == second.month &&
+        first.day == second.day;
+  }
+
+  Future<void> _saveSteadyPaces(DateTime targetDate) async {
+    final effectiveStart = _effectiveStartDateFor(_clock());
+    final remainingDays =
+        DateTime.utc(targetDate.year, targetDate.month, targetDate.day)
+            .difference(
+              DateTime.utc(
+                effectiveStart.year,
+                effectiveStart.month,
+                effectiveStart.day,
+              ),
+            )
+            .inDays +
+        1;
+
+    const prayers = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+    _steadyPaceByPrayer.clear();
+    for (final prayer in prayers) {
+      final pending = getPendingCountFor(prayer);
+      if (pending == 0) {
+        await _database.setSetting('qada_pace_$prayer', '');
+        continue;
+      }
+
+      final pace = remainingDays <= 0
+          ? pending
+          : (pending / remainingDays).ceil().clamp(1, pending);
+      _steadyPaceByPrayer[prayer] = pace;
+      await _database.setSetting('qada_pace_$prayer', '$pace');
+    }
+  }
+
+  Future<void> _clearSteadyPaces() async {
+    _steadyPaceByPrayer.clear();
+    for (final prayer in const ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha']) {
+      await _database.setSetting('qada_pace_$prayer', '');
+    }
   }
 
   Future<void> setPrayerPairing(String qadaPrayer, String assignedCurrentPrayer) async {
@@ -267,6 +403,9 @@ class PrayerTrackerState extends ChangeNotifier {
   int getDailyQuotaFor(String qadaPrayer, {DateTime? nowOverride}) {
     final pending = getPendingCountFor(qadaPrayer);
     if (pending == 0) return 0;
+    if (_planMode == QadaPlanMode.steadyPace) {
+      return (_steadyPaceByPrayer[qadaPrayer] ?? 1).clamp(1, pending);
+    }
     if (_targetCompletionDate == null) return 1;
 
     final now = nowOverride ?? _clock();
@@ -337,6 +476,7 @@ class PrayerTrackerState extends ChangeNotifier {
     await _database.setSetting('gps_city_name', city.name);
     await _database.setSetting('gps_lat', city.coordinates.latitude.toString());
     await _database.setSetting('gps_lng', city.coordinates.longitude.toString());
+    await _database.setSetting('gps_time_zone', city.timeZone);
     await _database.setSetting('gps_country_code', city.countryCode);
   }
 
@@ -350,6 +490,7 @@ class PrayerTrackerState extends ChangeNotifier {
     final name = await _database.getSetting('gps_city_name');
     final latStr = await _database.getSetting('gps_lat');
     final lngStr = await _database.getSetting('gps_lng');
+    final timeZone = await _database.getSetting('gps_time_zone');
     final countryCode = await _database.getSetting('gps_country_code');
     final lat = double.tryParse(latStr ?? '');
     final lng = double.tryParse(lngStr ?? '');
@@ -359,7 +500,7 @@ class PrayerTrackerState extends ChangeNotifier {
     return PrayerCity(
       name: name,
       coordinates: Coordinates(lat, lng),
-      timeZone: 'local',
+      timeZone: timeZone ?? 'local',
       countryCode: (countryCode == null || countryCode.isEmpty) ? 'US' : countryCode,
       isGps: true,
     );
@@ -380,6 +521,29 @@ class PrayerTrackerState extends ChangeNotifier {
 
   Future<void> setMadhab(String madhab) {
     return _database.setSetting('manual_madhab', madhab);
+  }
+
+  Future<void> updateReminderSettings(ReminderSettings settings) async {
+    _reminderSettings = settings;
+    await _database.setSetting(
+      'reminder_master',
+      settings.masterEnabled ? 'true' : 'false',
+    );
+    await _database.setSetting(
+      'reminder_opened',
+      settings.windowOpenedEnabled ? 'true' : 'false',
+    );
+    await _database.setSetting(
+      'reminder_ending',
+      settings.endingSoonEnabled ? 'true' : 'false',
+    );
+    for (final p in reminderPrayerOrder) {
+      await _database.setSetting(
+        'reminder_prayer_$p',
+        settings.isPrayerEnabled(p) ? 'true' : 'false',
+      );
+    }
+    notifyListeners();
   }
 
   Future<String?> getMadhab() => _database.getSetting('manual_madhab');
@@ -429,6 +593,9 @@ class PrayerTrackerState extends ChangeNotifier {
 
   String _prayerKey(String prayer, DateTime prayerDay) =>
       '${prayerDay.toIso8601String().substring(0, 10)}_$prayer';
+
+  String _clearedAutomaticQadaSettingKey(String prayer, String date) =>
+      'qada_cleared_${date}_$prayer';
 
   bool isPrayerDone(String prayer, DateTime prayerDay) {
     return _completedPrayers[_prayerKey(prayer, prayerDay)] ?? false;
@@ -580,7 +747,12 @@ class PrayerTrackerState extends ChangeNotifier {
           final alreadyLogged = _qadaList.any(
             (q) => q.prayer == window.prayer && q.date == dateStr,
           );
-          if (!alreadyLogged) {
+          final wasCleared = !alreadyLogged &&
+              await _database.getSetting(
+                    _clearedAutomaticQadaSettingKey(window.prayer, dateStr),
+                  ) ==
+                  'true';
+          if (!alreadyLogged && !wasCleared) {
             final recordId = await _saveQada(
               prayer: window.prayer,
               prayerDay: dateStr,
@@ -622,20 +794,25 @@ class PrayerTrackerState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> completeAllQada() async {
-    final now = DateTime.now();
+  Future<void> clearPendingQada() async {
+    final pending = _qadaList.where((item) => !item.isMadeUp).toList();
     var changed = false;
-    for (final item in _qadaList) {
-      if (item.isMadeUp) continue;
-      item.isMadeUp = true;
-      changed = true;
-      if (item.recordId != null) {
-        await _database.setCompleted(item.recordId!, true, now);
+    try {
+      for (final item in pending) {
+        if (item.source == 'automatic' && item.recordId != null) {
+          await _database.setSetting(
+            _clearedAutomaticQadaSettingKey(item.prayer, item.date),
+            'true',
+          );
+        }
+        if (item.recordId != null) {
+          await _database.deleteRecord(item.recordId!);
+        }
+        _qadaList.remove(item);
+        changed = true;
       }
-      await _markRelatedPrayerDone(item);
-    }
-    if (changed) {
-      notifyListeners();
+    } finally {
+      if (changed) notifyListeners();
     }
   }
 

@@ -24,7 +24,7 @@ String _formatSeconds(DateTime time) {
 
 void main() {
   tzdata.initializeTimeZones();
-  test('local prayer times stay within two minutes of AlAdhan', () {
+  test('raw prayer times match pinned AlAdhan references within tolerance', () {
     final fixture = jsonDecode(
       File('test/fixtures/aladhan_reference.json').readAsStringSync(),
     ) as Map<String, dynamic>;
@@ -46,6 +46,10 @@ void main() {
       final school = entry['school'] as int;
       final request = Uri.parse(entry['url'] as String);
       expect(request.path, startsWith('/v1/timings/'));
+      final referenceDate =
+          '${date.day.toString().padLeft(2, '0')}-'
+          '${date.month.toString().padLeft(2, '0')}-${date.year}';
+      expect(request.pathSegments.last, referenceDate);
       expect(
         request.queryParameters.keys,
         containsAll([
@@ -60,6 +64,21 @@ void main() {
       expect(request.queryParameters['method'], '${entry['methodId']}');
       expect(request.queryParameters['school'], '$school');
       expect(request.queryParameters['latitudeAdjustmentMethod'], '3');
+      final response = entry['response'] as Map<String, dynamic>;
+      final responseData = response['data'] as Map<String, dynamic>;
+      final responseDate =
+          (responseData['date'] as Map<String, dynamic>)['gregorian']
+              as Map<String, dynamic>;
+      final responseMeta = responseData['meta'] as Map<String, dynamic>;
+      expect(responseDate['date'], referenceDate);
+      expect(
+        responseMeta['timezone'],
+        request.queryParameters['timezonestring'],
+      );
+      expect(
+        (responseMeta['method'] as Map<String, dynamic>)['id'],
+        entry['methodId'],
+      );
       final madhab = school == 1 ? Madhab.hanafi : Madhab.shafi;
       final profileRow =
           '${city.countryCode} -> ${city.automaticProfile.method.name} -> '
@@ -95,10 +114,7 @@ void main() {
         calculationMethod: city.automaticProfile.method,
         madhab: madhab,
       );
-      final timings =
-          ((entry['response'] as Map<String, dynamic>)['data']
-                  as Map<String, dynamic>)['timings']
-              as Map<String, dynamic>;
+      final timings = responseData['timings'] as Map<String, dynamic>;
 
       for (final prayerName in const [
         'Fajr',
@@ -117,19 +133,10 @@ void main() {
           localSeconds,
           aladhanTime * 60,
         );
-        final difference = (differenceSeconds / 60).round();
+        final differenceMinutes = differenceSeconds / 60;
+        final difference = differenceMinutes.round();
         final asrLabel = madhab == Madhab.hanafi ? 'Hanafi' : 'Standard';
-        final knownIstanbulException =
-            city.name == 'Istanbul' && entry['date'] == '2026-11-08';
-        if (knownIstanbulException &&
-            (prayerName == 'Dhuhr' || prayerName == 'Maghrib')) {
-          print(
-            'Istanbul $prayerName 2026-11-08: '
-            'my code ${_formatSeconds(rawLocalTime)}, '
-            'AlAdhan ${timings[prayerName]}',
-          );
-        }
-        final asrDetails = prayerName == 'Asr' && difference > 2
+        final asrDetails = prayerName == 'Asr' && differenceMinutes > 2
             ? ' | latitude ${city.coordinates.latitude.toStringAsFixed(4)} | '
                   'solar declination ${_solarDeclination(date).toStringAsFixed(2)}°'
             : '';
@@ -137,12 +144,13 @@ void main() {
             '${city.name} | ${entry['date']} | method '
             '${entry['methodId']} | $asrLabel | $prayerName | '
             '${_formatSeconds(rawLocalTime)} | ${timings[prayerName]} | '
-            '$difference$asrDetails';
+            '${differenceMinutes.toStringAsFixed(2)}$asrDetails';
         if (city.name == 'Dubai') {
           print(
             'Dubai | $asrLabel | $prayerName | '
             'my ${_formatSeconds(rawLocalTime)} | '
-            'AlAdhan ${timings[prayerName]} | difference $difference',
+            'AlAdhan ${timings[prayerName]} | '
+            'difference ${differenceMinutes.toStringAsFixed(2)}',
           );
         }
         final cause = difference > 1
@@ -156,22 +164,24 @@ void main() {
         final group = cause ?? 'within 1 minute';
         rowsByCause.putIfAbsent(group, () => []).add(row);
 
-        // AlAdhan appears to apply an outdated timezone to Istanbul. Keep the
-        // normal two-minute tolerance for every other city and row.
-        final standardAsrWinterAllowance =
+        // Pinned northern-winter Standard Asr rows differ by 2-4 minutes;
+        // keep their looser bound explicit rather than claiming 2-minute
+        // agreement for the whole suite.
+        final northernWinterStandardAsrDifference =
             prayerName == 'Asr' &&
             madhab == Madhab.shafi &&
             city.coordinates.latitude > 40 &&
             (date.month >= 10 || date.month <= 3);
-        final allowedDifference = standardAsrWinterAllowance ? 5 : 2;
-        // Dubai Hanafi Asr has a preset unverified, 2-3 min gap.
-        final knownDubaiHanafiException =
-            city.name == 'Dubai' &&
-            madhab == Madhab.hanafi &&
-            prayerName == 'Asr';
-        if (differenceSeconds > allowedDifference * 60 &&
-            !knownIstanbulException &&
-            !knownDubaiHanafiException) {
+        final dubaiAsrPresetDifference =
+            city.name == 'Dubai' && prayerName == 'Asr';
+        // The local Dubai preset adds +3 minutes to Asr; AlAdhan method 16
+        // reports no Asr offset. Keep this variance capped and method-specific.
+        final allowedDifference = dubaiAsrPresetDifference
+            ? 3
+            : northernWinterStandardAsrDifference
+            ? 5
+            : 2;
+        if (differenceSeconds > allowedDifference * 60) {
           failures.add(row);
         }
       }
@@ -188,7 +198,9 @@ void main() {
     expect(
       failures,
       isEmpty,
-      reason: 'Times over the two-minute tolerance:\n${failures.join('\n')}',
+      reason:
+          'Times over their configured reference tolerance:\n'
+          '${failures.join('\n')}',
     );
   });
 }

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:adhan_dart/adhan_dart.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'prayer_tier.dart';
@@ -121,7 +121,7 @@ class PrayerCity {
       profileForCountry(countryCode);
 
   DateTime toLocalTime(DateTime utcTime) {
-    if (isGps || timeZone == 'local') {
+    if (timeZone == 'local') {
       return utcTime.toLocal();
     }
     try {
@@ -586,6 +586,38 @@ PrayerWindowSchedule buildPrayerWindowSchedule({
     localDate: localToday,
     windows: windows,
   );
+}
+
+/// Builds rounded prayer windows for [days] consecutive prayer days starting at
+/// [startPrayerDay] (date-only UTC). Reuses the exact same window builder as
+/// [buildPrayerWindowSchedule].
+List<PrayerWindow> buildPrayerWindowsForRange({
+  required PrayerCity city,
+  required DateTime startPrayerDay,
+  required int days,
+  required PrayerCalculationMethod calculationMethod,
+  required Madhab madhab,
+  bool includeStartSafetyMargin = true,
+}) {
+  final windows = <PrayerWindow>[];
+  for (var offset = 0; offset < days; offset++) {
+    final prayerDay = DateTime.utc(
+      startPrayerDay.year,
+      startPrayerDay.month,
+      startPrayerDay.day + offset,
+    );
+    windows.addAll(
+      _buildPrayerWindowsForDay(
+        city: city,
+        prayerDay: prayerDay,
+        calculationMethod: calculationMethod,
+        madhab: madhab,
+        includeStartSafetyMargin: includeStartSafetyMargin,
+      ),
+    );
+  }
+  windows.sort((a, b) => a.start.compareTo(b.start));
+  return windows;
 }
 
 List<PrayerWindow> _buildPrayerWindowsForDay({

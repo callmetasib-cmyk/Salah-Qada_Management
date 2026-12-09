@@ -103,6 +103,32 @@ PrayerTierFractions calculateTierFractions({
   );
 }
 
+/// Returns the exact UTC instant when the final ("Ending soon" / "Past midnight")
+/// zone begins for a prayer window, matching [calculateTierFractions].
+DateTime finalZoneStartFor({
+  required DateTime prayerStart,
+  required DateTime prayerEnd,
+  String? prayer,
+  DateTime? islamicMidnight,
+  Duration earlyZoneDuration = defaultEarlyZoneDuration,
+  Duration finalZoneDuration = defaultFinalZoneDuration,
+}) {
+  if (prayer == 'Isha' && islamicMidnight != null) {
+    return islamicMidnight;
+  }
+  final windowLength = prayerEnd.difference(prayerStart);
+  if (prayer == 'Maghrib') {
+    final effectiveFinal = windowLength.inMinutes > 50
+        ? const Duration(minutes: 15)
+        : windowLength ~/ 4;
+    return prayerEnd.subtract(effectiveFinal);
+  }
+  if (earlyZoneDuration + finalZoneDuration >= windowLength) {
+    return prayerEnd.subtract(windowLength ~/ 3);
+  }
+  return prayerEnd.subtract(finalZoneDuration);
+}
+
 PrayerTier classifyPrayerTier({
   required DateTime now,
   required DateTime prayerStart,

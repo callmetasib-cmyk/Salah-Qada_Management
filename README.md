@@ -15,3 +15,19 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## Offline GPS time zones
+
+GPS coordinates are mapped to an IANA time zone using bundled timezone
+boundaries, so prayer schedules do not depend on the device's configured time
+zone or a network lookup. GPS fixes must be recent and accurate; if a suitable
+fix or a matching time zone is unavailable, choose a city manually.
+
+Required attribution for the bundled boundary data:
+
+> Time zone boundary data © OpenStreetMap contributors, available under the
+> Open Database License (ODbL). Boundaries built by Timezone Boundary Builder
+> (https://github.com/evansiroky/timezone-boundary-builder).
+
+The boundary data is licensed under ODbL 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/

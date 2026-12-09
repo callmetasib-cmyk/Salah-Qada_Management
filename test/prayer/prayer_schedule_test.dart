@@ -1,10 +1,26 @@
+import 'package:adhan_dart/adhan_dart.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/data/latest_all.dart' as tzdata;
 
 import 'package:salah_qada_tracker/prayer/prayer_schedule.dart';
 
 void main() {
   tzdata.initializeTimeZones();
+
+  test('GPS cities use their resolved IANA timezone', () {
+    final city = PrayerCity(
+      name: 'New York',
+      coordinates: Coordinates(40.7128, -74.0060),
+      timeZone: 'America/New_York',
+      countryCode: 'US',
+      isGps: true,
+    );
+
+    final localTime = city.toLocalTime(DateTime.utc(2026, 1, 1, 12));
+
+    expect(localTime.hour, 7);
+    expect(localTime.timeZoneOffset, const Duration(hours: -5));
+  });
 
   test('prayer starts round up after the safety margin', () {
     final raw = DateTime.utc(2026, 11, 8, 12, 0, 1);
