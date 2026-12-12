@@ -1,4 +1,4 @@
-# salah_qada_tracker
+# QadaPath: Qada Manager
 
 A new Flutter project.
 
@@ -31,3 +31,24 @@ Required attribution for the bundled boundary data:
 
 The boundary data is licensed under ODbL 1.0:
 https://opendatacommons.org/licenses/odbl/1-0/
+
+## Android release signing
+
+Create an upload keystore and keep it private:
+
+```shell
+keytool -genkey -v -keystore android/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+
+Create `android/key.properties` with the prompted passwords and alias:
+
+```properties
+storePassword=<store-password>
+keyPassword=<key-password>
+keyAlias=upload
+storeFile=upload-keystore.jks
+```
+
+Both signing files are ignored by Git. Never commit or share the keystore or
+its passwords. Build the Play upload bundle with
+`flutter build appbundle --release`.

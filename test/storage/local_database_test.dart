@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 
@@ -5,6 +7,49 @@ import 'package:salah_qada_tracker/storage/local_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'upgrades schema version 2 prayer records with plan-day attribution',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'qada-db-migration-',
+      );
+      final file = File.fromUri(directory.uri.resolve('database.sqlite'));
+      final oldDatabase = LocalDatabase(NativeDatabase(file));
+      await oldDatabase.insertRecord(
+        prayer: 'Isha',
+        prayerDay: '2026-11-13',
+        source: 'manual',
+        createdAt: DateTime.utc(2026, 11, 13),
+      );
+      await oldDatabase.customStatement(
+        'ALTER TABLE prayer_records DROP COLUMN plan_day',
+      );
+      await oldDatabase.customStatement('PRAGMA user_version = 2');
+      await oldDatabase.closeDatabase();
+
+      final upgradedDatabase = LocalDatabase(NativeDatabase(file));
+      addTearDown(() async {
+        await upgradedDatabase.closeDatabase();
+        if (await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+      });
+
+      final records = await upgradedDatabase.getAllRecords();
+      expect(records.single.planDay, isNull);
+      await upgradedDatabase.setCompleted(
+        records.single.id,
+        true,
+        DateTime.utc(2026, 11, 14, 0, 48),
+        planDay: '2026-11-13',
+      );
+      expect(
+        (await upgradedDatabase.getAllRecords()).single.planDay,
+        '2026-11-13',
+      );
+    },
+  );
 
   test('stores and updates a local prayer record', () async {
     final database = LocalDatabase(NativeDatabase.memory());
@@ -25,13 +70,16 @@ void main() {
     expect(record?.id, id);
     expect(record?.completed, isFalse);
 
-    await database.setCompleted(id, true, DateTime.utc(2026, 11, 14));
+    await database.setCompleted(
+      id,
+      true,
+      DateTime.utc(2026, 11, 14),
+      planDay: '2026-11-13',
+    );
     final completed = await database.getAllRecords();
     expect(completed.single.completed, isTrue);
-    expect(
-      completed.single.completedAt?.toUtc(),
-      DateTime.utc(2026, 11, 14),
-    );
+    expect(completed.single.completedAt?.toUtc(), DateTime.utc(2026, 11, 14));
+    expect(completed.single.planDay, '2026-11-13');
   });
 
   test('insertRecord supports completed and completedAt directly', () async {

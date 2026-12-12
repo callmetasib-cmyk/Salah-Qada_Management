@@ -77,7 +77,7 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
     const darkSurface = Color(0xFF1C221F);
 
     return MaterialApp(
-      title: 'Salah & Qada',
+      title: 'QadaPath: Qada Manager',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
       theme: ThemeData(
@@ -666,6 +666,10 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
         PrayerTrackerState.instance.syncWithLiveStatus(
           liveState.displayWindows,
           liveState.statuses,
+          city: liveState.schedule.city,
+          calculationMethod: widget.calculationMethod,
+          madhab: widget.madhab,
+          now: liveState.now,
         ),
       );
     });
@@ -673,6 +677,10 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
       PrayerTrackerState.instance.syncWithLiveStatus(
         _controller.state.displayWindows,
         _controller.state.statuses,
+        city: _controller.state.schedule.city,
+        calculationMethod: widget.calculationMethod,
+        madhab: widget.madhab,
+        now: _controller.state.now,
       ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -846,7 +854,14 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                       if (dialogContext.mounted) {
                         Navigator.of(dialogContext).pop();
                       }
-                      await tracker.syncWithLiveStatus(windows, statuses);
+                      await tracker.syncWithLiveStatus(
+                        windows,
+                        statuses,
+                        city: selectedCity,
+                        calculationMethod: widget.calculationMethod,
+                        madhab: widget.madhab,
+                        now: _prayerClock(),
+                      );
                       await _promptAndSyncRemindersAfterOnboarding();
                     } else {
                       // Move to Step 2
@@ -913,6 +928,10 @@ class _PrayerHomeScreenState extends State<PrayerHomeScreen>
                   await tracker.syncWithLiveStatus(
                     _controller.state.displayWindows,
                     _controller.state.statuses,
+                    city: _controller.state.schedule.city,
+                    calculationMethod: widget.calculationMethod,
+                    madhab: widget.madhab,
+                    now: _controller.state.now,
                   );
                   await _promptAndSyncRemindersAfterOnboarding();
                 },
@@ -2098,12 +2117,41 @@ class _CalculationSelector extends StatelessWidget {
   }
 }
 
-class QadaScreen extends StatelessWidget {
+class QadaScreen extends StatefulWidget {
   const QadaScreen({super.key, this.city, this.calculationMethod, this.madhab});
 
   final PrayerCity? city;
   final PrayerCalculationMethod? calculationMethod;
   final Madhab? madhab;
+
+  @override
+  State<QadaScreen> createState() => _QadaScreenState();
+}
+
+class _QadaScreenState extends State<QadaScreen> {
+  Timer? _dateRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleDateRefresh();
+  }
+
+  void _scheduleDateRefresh() {
+    final now = _prayerClock().toLocal();
+    final nextDay = DateTime(now.year, now.month, now.day + 1);
+    _dateRefreshTimer = Timer(nextDay.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleDateRefresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _dateRefreshTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2219,14 +2267,15 @@ class QadaScreen extends StatelessWidget {
                             TextButton.icon(
                               onPressed: () {
                                 final isAfterIsha =
-                                    city != null &&
-                                    calculationMethod != null &&
-                                    madhab != null &&
+                                    widget.city != null &&
+                                    widget.calculationMethod != null &&
+                                    widget.madhab != null &&
                                     isCurrentlyPastIsha(
-                                      city: city!,
+                                      city: widget.city!,
                                       now: _prayerClock(),
-                                      calculationMethod: calculationMethod!,
-                                      madhab: madhab!,
+                                      calculationMethod:
+                                          widget.calculationMethod!,
+                                      madhab: widget.madhab!,
                                     );
                                 _showPlanSetupDialog(
                                   context,
@@ -2257,14 +2306,14 @@ class QadaScreen extends StatelessWidget {
                         else ...[
                           Builder(
                             builder: (context) {
-                              final now = _prayerClock();
+                              final prayerDay = tracker.currentPrayerDay;
                               final nowDate = DateTime(
-                                now.year,
-                                now.month,
-                                now.day,
+                                prayerDay.year,
+                                prayerDay.month,
+                                prayerDay.day,
                               );
                               final startsFuture =
-                                  !tracker.isPlanScheduledForToday(now) &&
+                                  !tracker.isPlanScheduledForToday() &&
                                   tracker.planStartDate != null;
                               final effectiveStart = startsFuture
                                   ? DateTime(
@@ -2280,6 +2329,17 @@ class QadaScreen extends StatelessWidget {
                                 targetDate.month,
                                 targetDate.day,
                               );
+                              final originalTargetDate =
+                                  tracker.targetCompletionDate!;
+                              final normalizedOriginalTargetDate = DateTime(
+                                originalTargetDate.year,
+                                originalTargetDate.month,
+                                originalTargetDate.day,
+                              );
+                              final finishEstimateExtended =
+                                  normalizedTargetDate.isAfter(
+                                    normalizedOriginalTargetDate,
+                                  );
                               final remaining =
                                   normalizedTargetDate
                                       .difference(effectiveStart)
@@ -2318,6 +2378,18 @@ class QadaScreen extends StatelessWidget {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
+                                  if (tracker.planMode ==
+                                          QadaPlanMode.steadyPace &&
+                                      finishEstimateExtended)
+                                    Text(
+                                      'Original goal: ${_formatDate(originalTargetDate)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isDark
+                                            ? Colors.grey.shade400
+                                            : Colors.grey.shade600,
+                                      ),
+                                    ),
                                   const SizedBox(height: 2),
                                   Text(
                                     '$startPrefix$remaining days · $planStyle · $totalDailyQuota Qada per day',
@@ -2784,7 +2856,7 @@ Future<void> _showPlanSetupDialog(
                   child: Text(
                     planMode == QadaPlanMode.fixedDeadline
                         ? 'Daily quotas adjust when needed to meet your target date.'
-                        : 'Daily quotas stay steady. If your backlog outlasts the target, the estimated finish date moves later.',
+                        : 'Daily quotas stay steady. If you miss a day, the estimated finish moves later; your original goal date stays unchanged.',
                     style: TextStyle(
                       fontSize: 12,
                       color: theme.colorScheme.onSurfaceVariant,
@@ -2899,7 +2971,7 @@ Future<void> _showPlanSetupDialog(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Finish by ${_formatDate(selectedDate)}',
+                            '${planMode == QadaPlanMode.steadyPace ? 'Original goal' : 'Finish by'} ${_formatDate(selectedDate)}',
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,

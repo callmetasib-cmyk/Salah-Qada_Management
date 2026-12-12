@@ -11,6 +11,7 @@ class PrayerRecords extends Table {
   BoolColumn get completed => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get completedAt => dateTime().nullable()();
+  TextColumn get planDay => text().nullable()();
 }
 
 class AppSettings extends Table {
@@ -36,7 +37,7 @@ class LocalDatabase extends _$LocalDatabase {
       );
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration {
@@ -66,6 +67,9 @@ class LocalDatabase extends _$LocalDatabase {
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_prayer_records_unique_day '
             "ON prayer_records (prayer, prayer_day, source) WHERE source != 'manual'",
           );
+        }
+        if (from < 3) {
+          await m.addColumn(prayerRecords, prayerRecords.planDay);
         }
       },
     );
@@ -140,11 +144,17 @@ class LocalDatabase extends _$LocalDatabase {
     });
   }
 
-  Future<void> setCompleted(int id, bool completed, DateTime? completedAt) {
+  Future<void> setCompleted(
+    int id,
+    bool completed,
+    DateTime? completedAt, {
+    String? planDay,
+  }) {
     return (update(prayerRecords)..where((row) => row.id.equals(id))).write(
       PrayerRecordsCompanion(
         completed: Value(completed),
         completedAt: Value(completedAt),
+        planDay: Value(planDay),
       ),
     );
   }

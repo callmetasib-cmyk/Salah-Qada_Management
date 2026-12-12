@@ -31,6 +31,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/android/build/
 /coverage/
 
 # Local environment and credentials
@@ -38,6 +39,9 @@ migrate_working_dir/
 .env.*
 !.env.example
 /android/local.properties
+/android/key.properties
+/android/*.jks
+/android/*.keystore
 /ios/Flutter/Generated.xcconfig
 /ios/Flutter/ephemeral/
 

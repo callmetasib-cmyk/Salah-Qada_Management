@@ -27,7 +27,26 @@ void main() {
       expect(state.totalPendingQada, 0);
       expect(state.qadaList, isEmpty);
       expect(state.targetCompletionDate, isNull);
+      expect(state.planMode, QadaPlanMode.steadyPace);
     });
+
+    test(
+      'new plans default to Keep pace and explicitly saved modes persist',
+      () async {
+        final targetDate = DateTime(2026, 12, 31);
+        await state.setTargetCompletionDate(
+          targetDate,
+          mode: QadaPlanMode.fixedDeadline,
+        );
+
+        final reloadedState = PrayerTrackerState.forTesting(database);
+        await reloadedState.initialize();
+        expect(reloadedState.planMode, QadaPlanMode.fixedDeadline);
+
+        await reloadedState.setTargetCompletionDate(null);
+        expect(reloadedState.planMode, QadaPlanMode.steadyPace);
+      },
+    );
 
     test('manual Qada creation and removal works accurately', () async {
       await state.addManualQada('Fajr', count: 3);
@@ -69,7 +88,11 @@ void main() {
 
       // Target 10 calendar days in future -> 20 / 10 = 2 per day
       final now = DateTime.now();
-      final tenDaysFuture = DateTime(now.year, now.month, now.day).add(const Duration(days: 9)); // today + 9 days = 10 days
+      final tenDaysFuture = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).add(const Duration(days: 9)); // today + 9 days = 10 days
       await state.setTargetCompletionDate(tenDaysFuture);
       expect(state.getDailyQuotaFor('Fajr'), 2);
 
@@ -79,7 +102,11 @@ void main() {
       expect(state.getDailyQuotaFor('Fajr'), 20);
 
       // Target in the past -> clamped to total pending
-      final pastDate = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 5));
+      final pastDate = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).subtract(const Duration(days: 5));
       await state.setTargetCompletionDate(pastDate);
       expect(state.getDailyQuotaFor('Fajr'), 20);
 
@@ -87,53 +114,57 @@ void main() {
       expect(state.getDailyQuotaFor('Dhuhr'), 0);
     });
 
-    test('steady pace preserves quotas and extends the estimated finish date', () async {
-      var now = DateTime(2026, 1, 1, 12);
-      final pacedState = PrayerTrackerState.forTesting(
-        database,
-        clock: () => now,
-      );
-      await pacedState.initialize();
-      await pacedState.addManualQada('Fajr', count: 35);
+    test(
+      'steady pace preserves quotas and extends the estimated finish date',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pacedState = PrayerTrackerState.forTesting(
+          database,
+          clock: () => now,
+        );
+        await pacedState.initialize();
+        await pacedState.addManualQada('Fajr', count: 35);
 
-      final startDate = DateTime(2026, 1, 1);
-      final targetDate = DateTime(2026, 2, 4);
-      await pacedState.setTargetCompletionDate(
-        targetDate,
-        startDate: startDate,
-        mode: QadaPlanMode.steadyPace,
-      );
-      expect(pacedState.getDailyQuotaFor('Fajr'), 1);
-      expect(pacedState.estimatedCompletionDate, targetDate);
+        final startDate = DateTime(2026, 1, 1);
+        final targetDate = DateTime(2026, 2, 4);
+        await pacedState.setTargetCompletionDate(
+          targetDate,
+          startDate: startDate,
+          mode: QadaPlanMode.steadyPace,
+        );
+        expect(pacedState.getDailyQuotaFor('Fajr'), 1);
+        expect(pacedState.estimatedCompletionDate, targetDate);
 
-      // Missing the first day's quota keeps the pace at one and moves the estimate.
-      now = DateTime(2026, 1, 2, 12);
-      expect(pacedState.getDailyQuotaFor('Fajr'), 1);
-      expect(pacedState.estimatedCompletionDate, DateTime(2026, 2, 5));
+        // Missing the first day's quota keeps the pace at one and moves the estimate.
+        now = DateTime(2026, 1, 2, 12);
+        expect(pacedState.getDailyQuotaFor('Fajr'), 1);
+        expect(pacedState.estimatedCompletionDate, DateTime(2026, 2, 5));
+        expect(pacedState.targetCompletionDate, targetDate);
 
-      // A new prayer type joins at one per day without changing Fajr's saved pace.
-      await pacedState.addManualQada('Dhuhr');
-      expect(pacedState.getDailyQuotaFor('Dhuhr'), 1);
-      expect(pacedState.getDailyQuotaFor('Fajr'), 1);
+        // A new prayer type joins at one per day without changing Fajr's saved pace.
+        await pacedState.addManualQada('Dhuhr');
+        expect(pacedState.getDailyQuotaFor('Dhuhr'), 1);
+        expect(pacedState.getDailyQuotaFor('Fajr'), 1);
 
-      final reloaded = PrayerTrackerState.forTesting(
-        database,
-        clock: () => now,
-      );
-      await reloaded.initialize();
-      expect(reloaded.planMode, QadaPlanMode.steadyPace);
-      expect(reloaded.getDailyQuotaFor('Fajr'), 1);
-      expect(reloaded.getDailyQuotaFor('Dhuhr'), 1);
-      expect(reloaded.estimatedCompletionDate, DateTime(2026, 2, 5));
+        final reloaded = PrayerTrackerState.forTesting(
+          database,
+          clock: () => now,
+        );
+        await reloaded.initialize();
+        expect(reloaded.planMode, QadaPlanMode.steadyPace);
+        expect(reloaded.getDailyQuotaFor('Fajr'), 1);
+        expect(reloaded.getDailyQuotaFor('Dhuhr'), 1);
+        expect(reloaded.estimatedCompletionDate, DateTime(2026, 2, 5));
 
-      // Switching back to a fixed deadline restores deadline-driven quota changes.
-      await reloaded.setTargetCompletionDate(
-        targetDate,
-        startDate: startDate,
-        mode: QadaPlanMode.fixedDeadline,
-      );
-      expect(reloaded.getDailyQuotaFor('Fajr'), 2);
-    });
+        // Switching back to a fixed deadline restores deadline-driven quota changes.
+        await reloaded.setTargetCompletionDate(
+          targetDate,
+          startDate: startDate,
+          mode: QadaPlanMode.fixedDeadline,
+        );
+        expect(reloaded.getDailyQuotaFor('Fajr'), 2);
+      },
+    );
 
     test('habit stacking and custom prayer pairing', () async {
       expect(state.getAssignedCurrentPrayer('Fajr'), 'Fajr');
@@ -151,7 +182,11 @@ void main() {
       await state.addManualQada('Fajr', count: 10);
       final now = DateTime.now();
       // Target 2 calendar days -> quota is ceil(10/2) = 5
-      final twoDays = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+      final twoDays = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).add(const Duration(days: 1));
       await state.setTargetCompletionDate(twoDays);
       expect(state.getDailyQuotaFor('Fajr'), 5);
 
@@ -171,16 +206,19 @@ void main() {
       expect(state.isPlanQadaDoneForToday('Fajr', 'Fajr'), isTrue);
     });
 
-    test('direct completion of Qada item updates daily plan completion', () async {
-      await state.addManualQada('Dhuhr', count: 5);
-      expect(state.getTodayCompletedPlanQadaCount('Dhuhr', 'Dhuhr'), 0);
+    test(
+      'direct completion of Qada item updates daily plan completion',
+      () async {
+        await state.addManualQada('Dhuhr', count: 5);
+        expect(state.getTodayCompletedPlanQadaCount('Dhuhr', 'Dhuhr'), 0);
 
-      final item = state.qadaList.first;
-      await state.completeQadaItem(item);
+        final item = state.qadaList.first;
+        await state.completeQadaItem(item);
 
-      expect(state.getTodayCompletedPlanQadaCount('Dhuhr', 'Dhuhr'), 1);
-      expect(state.getPendingCountFor('Dhuhr'), 4);
-    });
+        expect(state.getTodayCompletedPlanQadaCount('Dhuhr', 'Dhuhr'), 1);
+        expect(state.getPendingCountFor('Dhuhr'), 4);
+      },
+    );
 
     test('syncWithLiveStatus respects onboarding and logs missed past prayers without duplication', () async {
       final city = starterCities.first;
@@ -195,48 +233,112 @@ void main() {
       );
 
       // Before first launch is completed, syncing should NOT auto-create Qada
-      await state.syncWithLiveStatus([fajrWindow], {fajrWindow: PrayerStatus.past});
+      await state.syncWithLiveStatus(
+        [fajrWindow],
+        {fajrWindow: PrayerStatus.past},
+      );
       expect(state.totalPendingQada, 0);
 
       // Mark first launch completed
       await state.setFirstLaunchCompleted(startedAt: today);
 
       // Now sync past prayer
-      await state.syncWithLiveStatus([fajrWindow], {fajrWindow: PrayerStatus.past});
+      await state.syncWithLiveStatus(
+        [fajrWindow],
+        {fajrWindow: PrayerStatus.past},
+      );
       expect(state.totalPendingQada, 1);
       expect(state.qadaList.single.prayer, 'Fajr');
 
       // Sync again with same window - should not create duplicate
-      await state.syncWithLiveStatus([fajrWindow], {fajrWindow: PrayerStatus.past});
-      expect(state.totalPendingQada, 1);
-    });
-
-    test('cleared automatic Qada stays cleared across syncs and reloads', () async {
-      final city = starterCities.first;
-      final prayerDay = DateTime.utc(2026, 11, 26);
-      final fajrWindow = PrayerWindow(
-        prayer: 'Fajr',
-        start: DateTime.utc(2026, 11, 26, 5, 0),
-        end: DateTime.utc(2026, 11, 26, 6, 30),
-        prayerDay: prayerDay,
-        islamicMidnight: null,
-        city: city,
+      await state.syncWithLiveStatus(
+        [fajrWindow],
+        {fajrWindow: PrayerStatus.past},
       );
-      final statuses = {fajrWindow: PrayerStatus.past};
-
-      await state.setFirstLaunchCompleted(startedAt: prayerDay);
-      await state.syncWithLiveStatus([fajrWindow], statuses);
       expect(state.totalPendingQada, 1);
-
-      await state.clearPendingQada();
-      await state.syncWithLiveStatus([fajrWindow], statuses);
-      expect(state.totalPendingQada, 0);
-
-      final reloadedState = PrayerTrackerState.forTesting(database);
-      await reloadedState.initialize();
-      await reloadedState.syncWithLiveStatus([fajrWindow], statuses);
-      expect(reloadedState.totalPendingQada, 0);
     });
+
+    test(
+      'syncWithLiveStatus catches up missed prayers across days away',
+      () async {
+        final city = starterCities.first;
+        final calculationMethod = calculationMethods[1];
+        final madhab = Madhab.shafi;
+        final startedAt = DateTime.utc(2026, 11, 26);
+        final now = DateTime.utc(2026, 12, 6, 23, 59);
+
+        await state.setFirstLaunchCompleted(startedAt: startedAt);
+        final reopenedState = PrayerTrackerState.forTesting(database);
+        await reopenedState.initialize();
+        await reopenedState.syncWithLiveStatus(
+          const [],
+          const {},
+          city: city,
+          calculationMethod: calculationMethod,
+          madhab: madhab,
+          now: now,
+        );
+
+        final firstPrayerDay = city.localDateAt(startedAt);
+        final currentPrayerDay = city.localDateAt(now);
+        final expectedMissed =
+            buildPrayerWindowsForRange(
+              city: city,
+              startPrayerDay: firstPrayerDay,
+              days: currentPrayerDay.difference(firstPrayerDay).inDays + 1,
+              calculationMethod: calculationMethod,
+              madhab: madhab,
+            ).where((window) {
+              return window.end.isAfter(startedAt) && !window.end.isAfter(now);
+            }).toList();
+
+        expect(reopenedState.totalPendingQada, expectedMissed.length);
+        expect(
+          reopenedState.qadaList.map((item) => item.date).toSet().length,
+          greaterThanOrEqualTo(10),
+        );
+
+        await reopenedState.syncWithLiveStatus(
+          const [],
+          const {},
+          city: city,
+          calculationMethod: calculationMethod,
+          madhab: madhab,
+          now: now,
+        );
+        expect(reopenedState.totalPendingQada, expectedMissed.length);
+      },
+    );
+
+    test(
+      'cleared automatic Qada stays cleared across syncs and reloads',
+      () async {
+        final city = starterCities.first;
+        final prayerDay = DateTime.utc(2026, 11, 26);
+        final fajrWindow = PrayerWindow(
+          prayer: 'Fajr',
+          start: DateTime.utc(2026, 11, 26, 5, 0),
+          end: DateTime.utc(2026, 11, 26, 6, 30),
+          prayerDay: prayerDay,
+          islamicMidnight: null,
+          city: city,
+        );
+        final statuses = {fajrWindow: PrayerStatus.past};
+
+        await state.setFirstLaunchCompleted(startedAt: prayerDay);
+        await state.syncWithLiveStatus([fajrWindow], statuses);
+        expect(state.totalPendingQada, 1);
+
+        await state.clearPendingQada();
+        await state.syncWithLiveStatus([fajrWindow], statuses);
+        expect(state.totalPendingQada, 0);
+
+        final reloadedState = PrayerTrackerState.forTesting(database);
+        await reloadedState.initialize();
+        await reloadedState.syncWithLiveStatus([fajrWindow], statuses);
+        expect(reloadedState.totalPendingQada, 0);
+      },
+    );
 
     test('markMissedPrayerDone marks as on-time and removes pending automatic Qada', () async {
       final city = starterCities.first;
@@ -251,7 +353,10 @@ void main() {
       );
 
       await state.setFirstLaunchCompleted(startedAt: today);
-      await state.syncWithLiveStatus([dhuhrWindow], {dhuhrWindow: PrayerStatus.past});
+      await state.syncWithLiveStatus(
+        [dhuhrWindow],
+        {dhuhrWindow: PrayerStatus.past},
+      );
       expect(state.totalPendingQada, 1);
 
       // User says: I prayed on time!
@@ -277,7 +382,10 @@ void main() {
       );
 
       await state.setFirstLaunchCompleted(startedAt: today);
-      await state.syncWithLiveStatus([asrWindow], {asrWindow: PrayerStatus.past});
+      await state.syncWithLiveStatus(
+        [asrWindow],
+        {asrWindow: PrayerStatus.past},
+      );
       expect(state.totalPendingQada, 1);
 
       // User says: I prayed late (made up)
@@ -287,7 +395,10 @@ void main() {
 
       final history = await state.completedHistory();
       expect(history.length, 1);
-      expect(history.single.isQada, isTrue); // Correctly logged as Qada made up!
+      expect(
+        history.single.isQada,
+        isTrue,
+      ); // Correctly logged as Qada made up!
     });
 
     test('plan starting tomorrow defers home pills today and calculates exact pace', () async {
@@ -297,7 +408,9 @@ void main() {
       final now = DateTime.now();
       final todayDate = DateTime(now.year, now.month, now.day);
       final tomorrowDate = todayDate.add(const Duration(days: 1));
-      final weekEndFromTomorrow = tomorrowDate.add(const Duration(days: 6)); // 7 days total starting tomorrow
+      final weekEndFromTomorrow = tomorrowDate.add(
+        const Duration(days: 6),
+      ); // 7 days total starting tomorrow
 
       await state.setTargetCompletionDate(
         weekEndFromTomorrow,
@@ -440,20 +553,14 @@ void main() {
       );
       await state.syncWithLiveStatus(
         [fajrWindow, maghribWindow],
-        {
-          fajrWindow: PrayerStatus.past,
-          maghribWindow: PrayerStatus.current,
-        },
+        {fajrWindow: PrayerStatus.past, maghribWindow: PrayerStatus.current},
       );
       expect(state.totalPendingQada, 0);
 
       // Once Maghrib ends (18:35 UTC), Maghrib IS logged as Qada, Fajr is still skipped.
       await state.syncWithLiveStatus(
         [fajrWindow, maghribWindow],
-        {
-          fajrWindow: PrayerStatus.past,
-          maghribWindow: PrayerStatus.past,
-        },
+        {fajrWindow: PrayerStatus.past, maghribWindow: PrayerStatus.past},
       );
       expect(state.totalPendingQada, 1);
       expect(state.qadaList.single.prayer, 'Maghrib');
@@ -485,10 +592,41 @@ void main() {
         [ishaWindow],
         {ishaWindow: PrayerStatus.current},
       );
+      await lateNightState.setTargetCompletionDate(
+        DateTime(2026, 12, 10),
+        startDate: DateTime(2026, 12, 3),
+      );
+      expect(lateNightState.currentPrayerDay, yesterday);
+      expect(lateNightState.isPlanScheduledForToday(), isFalse);
 
       await lateNightState.completePlanQada('Isha', 'Isha', count: 1);
       expect(lateNightState.getTodayCompletedPlanQadaCount('Isha', 'Isha'), 1);
       expect(lateNightState.isPlanQadaDoneForToday('Isha', 'Isha'), isTrue);
+
+      final completedRecord = (await database.getCompletedRecords()).single;
+      expect(completedRecord.planDay, '2026-12-02');
+
+      final reloadedState = PrayerTrackerState.forTesting(
+        database,
+        clock: () => DateTime.utc(2026, 12, 3, 19),
+      );
+      await reloadedState.initialize();
+      final todayIshaWindow = PrayerWindow(
+        prayer: 'Isha',
+        start: DateTime.utc(2026, 12, 3, 19),
+        end: DateTime.utc(2026, 12, 4, 5),
+        prayerDay: DateTime.utc(2026, 12, 3),
+        islamicMidnight: DateTime.utc(2026, 12, 4),
+        city: city,
+      );
+      await reloadedState.syncWithLiveStatus(
+        [todayIshaWindow],
+        {todayIshaWindow: PrayerStatus.current},
+      );
+
+      expect(reloadedState.isPlanScheduledForToday(), isTrue);
+      expect(reloadedState.getTodayCompletedPlanQadaCount('Isha', 'Isha'), 0);
+      expect(reloadedState.isPlanQadaDoneForToday('Isha', 'Isha'), isFalse);
     });
   });
 }
