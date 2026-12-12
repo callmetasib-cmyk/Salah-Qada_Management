@@ -1,0 +1,1 @@
+DateTime prayerClock() => DateTime.now();

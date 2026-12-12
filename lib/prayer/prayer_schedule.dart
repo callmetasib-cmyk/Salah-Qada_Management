@@ -7,9 +7,6 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'prayer_tier.dart';
 
-// placeholder, pending scholar review
-const startSafetyMarginMinutes = 1;
-
 enum PrayerStatus { past, current, upcoming }
 
 class PrayerCalculationMethod {
@@ -251,13 +248,11 @@ class PrayerLiveController {
     required PrayerCalculationMethod calculationMethod,
     required Madhab madhab,
     PrayerClock clock = DateTime.now,
-    bool includeStartSafetyMargin = true,
   }) => PrayerLiveController._(
     city: city,
     calculationMethod: calculationMethod,
     madhab: madhab,
     clock: clock,
-    includeStartSafetyMargin: includeStartSafetyMargin,
   );
 
   PrayerLiveController._({
@@ -265,7 +260,6 @@ class PrayerLiveController {
     required this._calculationMethod,
     required this._madhab,
     required this._clock,
-    required this._includeStartSafetyMargin,
   }) {
     refresh();
     _startTicker();
@@ -275,7 +269,6 @@ class PrayerLiveController {
   PrayerCalculationMethod _calculationMethod;
   Madhab _madhab;
   final PrayerClock _clock;
-  final bool _includeStartSafetyMargin;
   final _states = StreamController<PrayerLiveState>.broadcast();
   Timer? _boundaryTimer;
   Timer? _tickerTimer;
@@ -365,7 +358,6 @@ class PrayerLiveController {
       now: now,
       calculationMethod: _calculationMethod,
       madhab: _madhab,
-      includeStartSafetyMargin: _includeStartSafetyMargin,
     );
     final current = schedule.currentWindow(now);
     final next = schedule.nextWindow(now);
@@ -435,10 +427,8 @@ class PrayerLiveController {
   }
 }
 
-DateTime roundPrayerStart(DateTime rawTime, {bool includeSafetyMargin = true}) {
-  final adjusted = rawTime.toUtc().add(
-    Duration(minutes: includeSafetyMargin ? startSafetyMarginMinutes : 0),
-  );
+DateTime roundPrayerStart(DateTime rawTime) {
+  final adjusted = rawTime.toUtc();
   return DateTime.fromMillisecondsSinceEpoch(
     ((adjusted.millisecondsSinceEpoch + Duration.millisecondsPerMinute - 1) ~/
             Duration.millisecondsPerMinute) *
@@ -560,7 +550,6 @@ PrayerWindowSchedule buildPrayerWindowSchedule({
   required DateTime now,
   required PrayerCalculationMethod calculationMethod,
   required Madhab madhab,
-  bool includeStartSafetyMargin = true,
 }) {
   final localToday = city.localDateAt(now);
   final windows = <PrayerWindow>[];
@@ -576,7 +565,6 @@ PrayerWindowSchedule buildPrayerWindowSchedule({
         prayerDay: prayerDay,
         calculationMethod: calculationMethod,
         madhab: madhab,
-        includeStartSafetyMargin: includeStartSafetyMargin,
       ),
     );
   }
@@ -597,7 +585,6 @@ List<PrayerWindow> buildPrayerWindowsForRange({
   required int days,
   required PrayerCalculationMethod calculationMethod,
   required Madhab madhab,
-  bool includeStartSafetyMargin = true,
 }) {
   final windows = <PrayerWindow>[];
   for (var offset = 0; offset < days; offset++) {
@@ -612,7 +599,6 @@ List<PrayerWindow> buildPrayerWindowsForRange({
         prayerDay: prayerDay,
         calculationMethod: calculationMethod,
         madhab: madhab,
-        includeStartSafetyMargin: includeStartSafetyMargin,
       ),
     );
   }
@@ -625,7 +611,6 @@ List<PrayerWindow> _buildPrayerWindowsForDay({
   required DateTime prayerDay,
   required PrayerCalculationMethod calculationMethod,
   required Madhab madhab,
-  required bool includeStartSafetyMargin,
 }) {
   final rawTimes = calculateRawPrayerTimes(
     city: city,
@@ -634,32 +619,14 @@ List<PrayerWindow> _buildPrayerWindowsForDay({
     madhab: madhab,
   );
   final starts = <String, DateTime>{
-    'Fajr': roundPrayerStart(
-      rawTimes['Fajr']!,
-      includeSafetyMargin: includeStartSafetyMargin,
-    ),
-    'Dhuhr': roundPrayerStart(
-      rawTimes['Dhuhr']!,
-      includeSafetyMargin: includeStartSafetyMargin,
-    ),
-    'Asr': roundPrayerStart(
-      rawTimes['Asr']!,
-      includeSafetyMargin: includeStartSafetyMargin,
-    ),
-    'Maghrib': roundPrayerStart(
-      rawTimes['Maghrib']!,
-      includeSafetyMargin: includeStartSafetyMargin,
-    ),
-    'Isha': roundPrayerStart(
-      rawTimes['Isha']!,
-      includeSafetyMargin: includeStartSafetyMargin,
-    ),
+    'Fajr': roundPrayerStart(rawTimes['Fajr']!),
+    'Dhuhr': roundPrayerStart(rawTimes['Dhuhr']!),
+    'Asr': roundPrayerStart(rawTimes['Asr']!),
+    'Maghrib': roundPrayerStart(rawTimes['Maghrib']!),
+    'Isha': roundPrayerStart(rawTimes['Isha']!),
   };
   final sunrise = roundPrayerEnd(rawTimes['Sunrise']!);
-  final tomorrowFajr = roundPrayerStart(
-    rawTimes['FajrTomorrow']!,
-    includeSafetyMargin: includeStartSafetyMargin,
-  );
+  final tomorrowFajr = roundPrayerStart(rawTimes['FajrTomorrow']!);
   final boundaries = <String, DateTime>{
     'Fajr': sunrise,
     'Dhuhr': starts['Asr']!,

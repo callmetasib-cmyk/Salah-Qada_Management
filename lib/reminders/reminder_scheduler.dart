@@ -1,5 +1,4 @@
 import 'package:adhan_dart/adhan_dart.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -36,7 +35,9 @@ class ReminderScheduler {
       // Fallback safely to UTC/default tz.local on unsupported test/desktop targets.
     }
 
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings(
+      '@mipmap/ic_launcher',
+    );
     const darwinSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -60,8 +61,10 @@ class ReminderScheduler {
   }
 
   Future<void> _ensureAndroidChannels() async {
-    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final androidPlugin = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (androidPlugin == null) return;
 
     await androidPlugin.createNotificationChannel(
@@ -84,8 +87,10 @@ class ReminderScheduler {
 
   Future<void> refreshPermissionStatus() async {
     try {
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidPlugin != null) {
         _notificationsEnabled =
             await androidPlugin.areNotificationsEnabled() ?? true;
@@ -100,8 +105,10 @@ class ReminderScheduler {
   Future<bool> requestPermissionsAfterOnboarding() async {
     await initialize();
     try {
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidPlugin != null) {
         final granted =
             await androidPlugin.requestNotificationsPermission() ?? true;
@@ -115,10 +122,13 @@ class ReminderScheduler {
         return granted;
       }
 
-      final iosPlugin = _plugin.resolvePlatformSpecificImplementation<
-          IOSFlutterLocalNotificationsPlugin>();
+      final iosPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
       if (iosPlugin != null) {
-        final granted = await iosPlugin.requestPermissions(
+        final granted =
+            await iosPlugin.requestPermissions(
               alert: true,
               badge: true,
               sound: true,
@@ -136,8 +146,10 @@ class ReminderScheduler {
   Future<bool> requestExactAlarmPermission() async {
     await initialize();
     try {
-      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidPlugin != null) {
         await androidPlugin.requestExactAlarmsPermission();
         await refreshPermissionStatus();
@@ -231,58 +243,6 @@ class ReminderScheduler {
       );
     } catch (_) {
       // Ignore on platforms where zonedSchedule isn't implemented (e.g. tests).
-    }
-  }
-
-  Future<void> scheduleDemo() async {
-    if (kReleaseMode) return;
-    await initialize();
-    await refreshPermissionStatus();
-
-    final now = tz.TZDateTime.now(tz.local);
-    final scheduleMode = _exactAlarmsAllowed
-        ? AndroidScheduleMode.exactAllowWhileIdle
-        : AndroidScheduleMode.inexactAllowWhileIdle;
-
-    await _scheduleOne(
-      PlannedReminder(
-        id: 99001,
-        fireAt: now.add(const Duration(minutes: 1)),
-        prayer: 'Dhuhr',
-        prayerDay: DateTime.utc(now.year, now.month, now.day),
-        kind: ReminderKind.windowOpened,
-        title: ReminderStrings.windowOpenedTitle('Dhuhr (Demo)'),
-        body: ReminderStrings.windowOpenedBody('Dhuhr', '3:39 PM'),
-        channelId: ReminderStrings.windowOpenedChannelId,
-      ),
-      scheduleMode,
-    );
-
-    await _scheduleOne(
-      PlannedReminder(
-        id: 99002,
-        fireAt: now.add(const Duration(minutes: 2)),
-        prayer: 'Dhuhr',
-        prayerDay: DateTime.utc(now.year, now.month, now.day),
-        kind: ReminderKind.endingSoon,
-        title: ReminderStrings.endingSoonTitle('Dhuhr (Demo)'),
-        body: ReminderStrings.endingSoonBody(
-          prayer: 'Dhuhr',
-          minutesLeft: 30,
-          untilTime: '3:39 PM',
-        ),
-        channelId: ReminderStrings.endingSoonChannelId,
-      ),
-      scheduleMode,
-    );
-  }
-
-  Future<List<PendingNotificationRequest>> pendingReminders() async {
-    await initialize();
-    try {
-      return await _plugin.pendingNotificationRequests();
-    } catch (_) {
-      return const [];
     }
   }
 

@@ -8,15 +8,19 @@ void main() {
   setUpAll(() {
     tzdata.initializeTimeZones();
   });
-  testWidgets('renders the Salah and Qada home shell', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('renders the QadaPath home shell', (WidgetTester tester) async {
     await tester.pumpWidget(const SalahQadaApp());
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
 
-    expect(find.text('Salah & Qada'), findsOneWidget);
-    expect(find.text('Assalamu alaikum'), findsOneWidget);
+    expect(find.text('QadaPath'), findsOneWidget);
+    expect(find.text('Assalamu alaikum'), findsNothing);
+    expect(
+      find.text(
+        'Stay mindful of each salah and keep your qada journey organized.',
+      ),
+      findsNothing,
+    );
     expect(find.text("Today's prayers"), findsOneWidget);
 
     await tester.drag(find.byType(ListView), const Offset(0, -500));
@@ -44,5 +48,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Prayer calculations'), findsOneWidget);
     expect(find.text('City / Location'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await tester.pumpAndSettle();
+    expect(find.text('Schedule demo (1m / 2m)'), findsNothing);
+    expect(find.text('List pending reminders'), findsNothing);
+    expect(find.text('Open-source licenses'), findsOneWidget);
   });
 }

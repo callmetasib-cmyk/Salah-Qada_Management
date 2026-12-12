@@ -33,17 +33,12 @@ void main() {
     ).toUtc();
   }
 
-  PrayerWindowSchedule scheduleFor(
-    PrayerCity city,
-    DateTime now, {
-    bool includeStartSafetyMargin = true,
-  }) {
+  PrayerWindowSchedule scheduleFor(PrayerCity city, DateTime now) {
     return buildPrayerWindowSchedule(
       city: city,
       now: now,
       calculationMethod: city.automaticProfile.method,
       madhab: city.automaticProfile.madhab,
-      includeStartSafetyMargin: includeStartSafetyMargin,
     );
   }
 

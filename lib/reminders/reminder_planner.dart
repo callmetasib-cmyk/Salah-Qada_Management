@@ -96,7 +96,6 @@ class ReminderPlanner {
     required ReminderSettings settings,
     required DateTime now,
     required bool Function(String prayer, DateTime prayerDay) isPrayerCompleted,
-    bool includeStartSafetyMargin = true,
   }) {
     if (!settings.masterEnabled) return const [];
     if (!settings.windowOpenedEnabled && !settings.endingSoonEnabled) {
@@ -118,7 +117,6 @@ class ReminderPlanner {
       days: horizonDays + 1,
       calculationMethod: calculationMethod,
       madhab: madhab,
-      includeStartSafetyMargin: includeStartSafetyMargin,
     );
 
     final location = _resolveLocation(city);

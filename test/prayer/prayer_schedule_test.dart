@@ -22,10 +22,14 @@ void main() {
     expect(localTime.timeZoneOffset, const Duration(hours: -5));
   });
 
-  test('prayer starts round up after the safety margin', () {
+  test('prayer starts round up to the next whole minute', () {
     final raw = DateTime.utc(2026, 11, 8, 12, 0, 1);
 
-    expect(roundPrayerStart(raw), DateTime.utc(2026, 11, 8, 12, 2));
+    expect(roundPrayerStart(raw), DateTime.utc(2026, 11, 8, 12, 1));
+    expect(
+      roundPrayerStart(DateTime.utc(2026, 11, 8, 12, 1)),
+      DateTime.utc(2026, 11, 8, 12, 1),
+    );
   });
 
   test('prayer ends round down without adding seconds', () {
@@ -34,19 +38,9 @@ void main() {
     expect(roundPrayerEnd(raw), DateTime.utc(2026, 11, 8, 12));
   });
 
-  test('the safety margin consistently moves starts and keeps ends safe', () {
+  test('start rounding does not add an extra minute', () {
     final rawStart = DateTime.utc(2026, 11, 8, 12, 0, 1);
-    final rawEnd = DateTime.utc(2026, 11, 8, 13, 0, 59);
-
-    expect(
-      roundPrayerStart(rawStart).difference(rawStart),
-      const Duration(minutes: 1, seconds: 59),
-    );
-    expect(roundPrayerEnd(rawEnd).isBefore(rawEnd), isTrue);
-    expect(
-      roundPrayerStart(rawStart).isAfter(roundPrayerEnd(rawStart)),
-      isTrue,
-    );
+    expect(roundPrayerStart(rawStart).difference(rawStart), const Duration(seconds: 59));
   });
 
   test('adjacent prayer windows share displayed boundaries', () {
@@ -71,37 +65,6 @@ void main() {
     expect(todayWindows[4].end, tomorrowWindows.first.start);
   });
 
-  test('the schedule margin shifts each start and dependent window end', () {
-    final city = starterCities.first;
-    final date = DateTime.utc(2026, 11, 8, 12);
-    final withoutMargin = buildPrayerWindowSchedule(
-      city: city,
-      now: date,
-      calculationMethod: city.automaticProfile.method,
-      madhab: city.automaticProfile.madhab,
-      includeStartSafetyMargin: false,
-    );
-    final withMargin = buildPrayerWindowSchedule(
-      city: city,
-      now: date,
-      calculationMethod: city.automaticProfile.method,
-      madhab: city.automaticProfile.madhab,
-      includeStartSafetyMargin: true,
-    );
-
-    final withoutToday = withoutMargin.windows
-        .where((w) => w.prayerDay == DateTime.utc(2026, 11, 8))
-        .toList();
-    final withToday = withMargin.windows
-        .where((w) => w.prayerDay == DateTime.utc(2026, 11, 8))
-        .toList();
-
-    expect(withToday[2].start.isAfter(withoutToday[2].start), isTrue);
-    expect(withToday[1].end, withToday[2].start);
-    expect(withToday[1].end.isAfter(withoutToday[1].end), isTrue);
-    expect(withToday[4].end.isAfter(withoutToday[4].end), isTrue);
-  });
-
   test(
     'raw prayer times preserve seconds independently of display rounding',
     () {
@@ -114,7 +77,7 @@ void main() {
 
       expect(rawTimes['Fajr']!.second, greaterThan(0));
       expect(
-        roundPrayerStart(rawTimes['Fajr']!, includeSafetyMargin: false).second,
+        roundPrayerStart(rawTimes['Fajr']!).second,
         0,
       );
     },

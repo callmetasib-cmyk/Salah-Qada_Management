@@ -102,8 +102,7 @@ void main() {
               (parameters.methodAdjustments[prayer] ?? 0);
           print(
             '${prayer.name}: library=$libraryOffset, '
-            'start effective=${libraryOffset + startSafetyMarginMinutes} '
-            '(+$startSafetyMarginMinutes margin, ceil), '
+            'start effective=$libraryOffset (ceil), '
             'end effective=$libraryOffset (floor)',
           );
         }

@@ -11,7 +11,7 @@ class ReminderStrings {
   static const endingSoonChannelDescription =
       'Gentle reminders before a prayer window closes.';
 
-  static const appTitle = 'Salah & Qada';
+  static const appTitle = 'QadaPath';
 
   static String windowOpenedTitle(String prayer) => prayer;
 
@@ -31,7 +31,7 @@ class ReminderStrings {
       'Isha: past midnight · until $untilTime';
 
   static const permissionExplanation =
-      'Allow notifications so Salah & Qada can gently remind you when prayer windows open or are about to end.';
+      'Allow notifications so QadaPath can gently remind you when prayer windows open or are about to end.';
 
   static const permissionDeniedBanner =
       'Notifications are turned off. Enable them in system settings to receive prayer reminders.';
