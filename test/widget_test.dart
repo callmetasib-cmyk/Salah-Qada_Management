@@ -53,6 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Schedule demo (1m / 2m)'), findsNothing);
     expect(find.text('List pending reminders'), findsNothing);
+    expect(find.text('Privacy Policy'), findsOneWidget);
     expect(find.text('Open-source licenses'), findsOneWidget);
   });
 }

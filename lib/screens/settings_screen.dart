@@ -1,10 +1,14 @@
 import 'package:adhan_dart/adhan_dart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../prayer/prayer_schedule.dart';
 import '../widgets/calculation_selector.dart';
 import '../widgets/city_selector.dart';
 import '../widgets/reminders_section.dart';
+
+const _privacyPolicyUri = 'https://qadapathprivacy.netlify.app/privacy.html';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -148,6 +152,13 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('Privacy Policy'),
+            subtitle: const Text('How QadaPath handles your data'),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () => _openPrivacyPolicy(context),
+          ),
+          ListTile(
             leading: const Icon(Icons.description_outlined),
             title: const Text('Open-source licenses'),
             subtitle: const Text('Third-party software and timezone data'),
@@ -158,5 +169,30 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    try {
+      final opened = await launchUrl(
+        Uri.parse(_privacyPolicyUri),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the privacy policy.')),
+        );
+      }
+    } on PlatformException catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.message == null
+                ? 'Could not open the privacy policy.'
+                : 'Could not open the privacy policy: ${error.message}',
+          ),
+        ),
+      );
+    }
   }
 }
