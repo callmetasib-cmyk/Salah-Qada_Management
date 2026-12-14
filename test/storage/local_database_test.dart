@@ -25,6 +25,9 @@ void main() {
       await oldDatabase.customStatement(
         'ALTER TABLE prayer_records DROP COLUMN plan_day',
       );
+      await oldDatabase.customStatement(
+        'ALTER TABLE prayer_records DROP COLUMN dismissed',
+      );
       await oldDatabase.customStatement('PRAGMA user_version = 2');
       await oldDatabase.closeDatabase();
 
@@ -38,6 +41,7 @@ void main() {
 
       final records = await upgradedDatabase.getAllRecords();
       expect(records.single.planDay, isNull);
+      expect(records.single.dismissed, isFalse);
       await upgradedDatabase.setCompleted(
         records.single.id,
         true,

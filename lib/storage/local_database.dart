@@ -9,6 +9,7 @@ class PrayerRecords extends Table {
   TextColumn get prayerDay => text()();
   TextColumn get source => text()();
   BoolColumn get completed => boolean().withDefault(const Constant(false))();
+  BoolColumn get dismissed => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get completedAt => dateTime().nullable()();
   TextColumn get planDay => text().nullable()();
@@ -37,7 +38,7 @@ class LocalDatabase extends _$LocalDatabase {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration {
@@ -70,6 +71,9 @@ class LocalDatabase extends _$LocalDatabase {
         }
         if (from < 3) {
           await m.addColumn(prayerRecords, prayerRecords.planDay);
+        }
+        if (from < 4) {
+          await m.addColumn(prayerRecords, prayerRecords.dismissed);
         }
       },
     );
@@ -119,6 +123,7 @@ class LocalDatabase extends _$LocalDatabase {
     required String source,
     required DateTime createdAt,
     bool completed = false,
+    bool dismissed = false,
     DateTime? completedAt,
   }) {
     return into(prayerRecords).insert(
@@ -128,6 +133,7 @@ class LocalDatabase extends _$LocalDatabase {
         source: source,
         createdAt: createdAt,
         completed: Value(completed),
+        dismissed: Value(dismissed),
         completedAt: Value(completedAt),
       ),
     );
@@ -156,6 +162,12 @@ class LocalDatabase extends _$LocalDatabase {
         completedAt: Value(completedAt),
         planDay: Value(planDay),
       ),
+    );
+  }
+
+  Future<void> setDismissed(int id, bool dismissed) {
+    return (update(prayerRecords)..where((row) => row.id.equals(id))).write(
+      PrayerRecordsCompanion(dismissed: Value(dismissed)),
     );
   }
 

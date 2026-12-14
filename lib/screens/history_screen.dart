@@ -3,6 +3,33 @@ import 'package:flutter/material.dart';
 import '../prayer/qada_state.dart';
 import '../widgets/history_widgets.dart';
 
+List<String> historyDayKeys({
+  required String today,
+  required Iterable<CompletedPrayer> completed,
+  required Iterable<QadaItem> qadaItems,
+}) {
+  final days = <String>{today};
+
+  bool isRecordedDay(String day) =>
+      day.isNotEmpty && day != 'unknown' && day != 'Date not recorded';
+
+  for (final item in completed) {
+    if (isRecordedDay(item.prayerDay)) {
+      days.add(item.prayerDay);
+    }
+    days.add(
+      item.completedAt.toLocal().toIso8601String().substring(0, 10),
+    );
+  }
+  for (final item in qadaItems) {
+    if (isRecordedDay(item.date)) {
+      days.add(item.date);
+    }
+  }
+
+  return days.toList()..sort((a, b) => b.compareTo(a));
+}
+
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({super.key});
 
@@ -29,22 +56,11 @@ class HistoryScreen extends StatelessWidget {
                   .toIso8601String()
                   .substring(0, 10);
 
-              // Collect all days represented in history (and include today if not empty)
-              final daysSet = <String>{nowDayStr};
-              for (final c in completed) {
-                if (c.prayerDay.isNotEmpty &&
-                    c.prayerDay != 'unknown' &&
-                    c.prayerDay != 'Date not recorded') {
-                  daysSet.add(c.prayerDay);
-                }
-                final completedDayStr = c.completedAt
-                    .toLocal()
-                    .toIso8601String()
-                    .substring(0, 10);
-                daysSet.add(completedDayStr);
-              }
-              final sortedDays = daysSet.toList()
-                ..sort((a, b) => b.compareTo(a));
+              final sortedDays = historyDayKeys(
+                today: nowDayStr,
+                completed: completed,
+                qadaItems: tracker.qadaList,
+              );
 
               return ListView(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),

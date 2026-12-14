@@ -18,6 +18,7 @@ class QadaItem {
     required this.source,
     this.recordId,
     this.isMadeUp = false,
+    this.isDismissed = false,
   });
 
   final String prayer;
@@ -26,6 +27,7 @@ class QadaItem {
   final String source;
   final int? recordId;
   bool isMadeUp;
+  bool isDismissed;
 
   bool get isManual => source == 'manual';
 }
@@ -83,7 +85,9 @@ class PrayerTrackerState extends ChangeNotifier {
   Map<String, String> get customPairings => Map.unmodifiable(_customPairings);
 
   List<QadaItem> get qadaList => List.unmodifiable(_qadaList);
-  int get totalPendingQada => _qadaList.where((item) => !item.isMadeUp).length;
+  int get totalPendingQada => _qadaList
+      .where((item) => !item.isMadeUp && !item.isDismissed)
+      .length;
 
   DateTime? get estimatedCompletionDate {
     final targetDate = _targetCompletionDate;
@@ -157,6 +161,7 @@ class PrayerTrackerState extends ChangeNotifier {
             source: record.source,
             recordId: record.id,
             isMadeUp: record.completed,
+            isDismissed: record.dismissed,
           ),
         );
       }
@@ -191,6 +196,7 @@ class PrayerTrackerState extends ChangeNotifier {
           source: record.source,
           recordId: record.id,
           isMadeUp: record.completed,
+          isDismissed: record.dismissed,
         ),
       );
     }
@@ -406,7 +412,12 @@ class PrayerTrackerState extends ChangeNotifier {
   }
 
   int getPendingCountFor(String prayer) {
-    return _qadaList.where((item) => !item.isMadeUp && item.prayer == prayer).length;
+    return _qadaList
+        .where(
+          (item) =>
+              !item.isMadeUp && !item.isDismissed && item.prayer == prayer,
+        )
+        .length;
   }
 
   int getDailyQuotaFor(String qadaPrayer, {DateTime? nowOverride}) {
@@ -460,7 +471,12 @@ class PrayerTrackerState extends ChangeNotifier {
   Future<void> completePlanQada(String currentPrayer, String qadaPrayer, {int count = 1}) async {
     // Find the oldest uncompleted QadaItems for qadaPrayer up to count
     final itemsToComplete = _qadaList
-        .where((element) => !element.isMadeUp && element.prayer == qadaPrayer)
+        .where(
+          (element) =>
+              !element.isMadeUp &&
+              !element.isDismissed &&
+              element.prayer == qadaPrayer,
+        )
         .take(count)
         .toList();
 
@@ -671,6 +687,12 @@ class PrayerTrackerState extends ChangeNotifier {
         .firstOrNull;
 
     if (matching != null) {
+      if (matching.isDismissed) {
+        matching.isDismissed = false;
+        if (matching.recordId != null) {
+          await _database.setDismissed(matching.recordId!, false);
+        }
+      }
       await completeQadaItem(matching);
     } else {
       final now = DateTime.now();
@@ -771,6 +793,9 @@ class PrayerTrackerState extends ChangeNotifier {
       final currentPrayerDay = city.localDateAt(syncNow);
       catchUpKey = [
         currentPrayerDay.toIso8601String().substring(0, 10),
+        displayWindows.isEmpty
+            ? ''
+            : displayWindows.first.prayerDay.toIso8601String().substring(0, 10),
         city.name,
         city.timeZone,
         city.coordinates.latitude,
@@ -823,12 +848,13 @@ class PrayerTrackerState extends ChangeNotifier {
                     _clearedAutomaticQadaSettingKey(window.prayer, dateStr),
                   ) ==
                   'true';
-          if (!alreadyLogged && !wasCleared) {
+          if (!alreadyLogged) {
             final recordId = await _saveQada(
               prayer: window.prayer,
               prayerDay: dateStr,
               source: 'automatic',
               createdAt: window.end,
+              dismissed: wasCleared,
             );
             _qadaList.add(
               QadaItem(
@@ -837,6 +863,7 @@ class PrayerTrackerState extends ChangeNotifier {
                 missedAt: window.end,
                 source: 'automatic',
                 recordId: recordId,
+                isDismissed: wasCleared,
               ),
             );
             changed = true;
@@ -853,7 +880,7 @@ class PrayerTrackerState extends ChangeNotifier {
   }
 
   Future<void> completeQadaItem(QadaItem item) async {
-    if (item.isMadeUp) return;
+    if (item.isMadeUp || item.isDismissed) return;
     final planDay = _currentDayKey();
     item.isMadeUp = true;
     if (item.recordId != null) {
@@ -875,7 +902,9 @@ class PrayerTrackerState extends ChangeNotifier {
   }
 
   Future<void> clearPendingQada() async {
-    final pending = _qadaList.where((item) => !item.isMadeUp).toList();
+    final pending = _qadaList
+        .where((item) => !item.isMadeUp && !item.isDismissed)
+        .toList();
     var changed = false;
     try {
       for (final item in pending) {
@@ -884,11 +913,14 @@ class PrayerTrackerState extends ChangeNotifier {
             _clearedAutomaticQadaSettingKey(item.prayer, item.date),
             'true',
           );
-        }
-        if (item.recordId != null) {
+          await _database.setDismissed(item.recordId!, true);
+          item.isDismissed = true;
+        } else if (item.recordId != null) {
           await _database.deleteRecord(item.recordId!);
+          _qadaList.remove(item);
+        } else {
+          _qadaList.remove(item);
         }
-        _qadaList.remove(item);
         changed = true;
       }
     } finally {
@@ -977,6 +1009,7 @@ class PrayerTrackerState extends ChangeNotifier {
     required String prayerDay,
     required String source,
     required DateTime createdAt,
+    bool dismissed = false,
   }) async {
     final existing = await _database.findRecord(
       prayer: prayer,
@@ -989,6 +1022,7 @@ class PrayerTrackerState extends ChangeNotifier {
         prayerDay: prayerDay,
         source: source,
         createdAt: createdAt,
+        dismissed: dismissed,
       );
     }
     return existing.id;

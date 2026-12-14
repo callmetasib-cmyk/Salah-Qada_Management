@@ -310,14 +310,118 @@ void main() {
       },
     );
 
+    test('sync catches Isha when the app stays open across Fajr', () async {
+      tzdata.initializeTimeZones();
+      final city = starterCities.firstWhere((item) => item.name == 'Dhaka');
+      final calculationMethod = city.automaticProfile.method;
+      final madhab = city.automaticProfile.madhab;
+      final yesterday = DateTime.utc(2026, 12, 12);
+      final windows = buildPrayerWindowsForRange(
+        city: city,
+        startPrayerDay: yesterday,
+        days: 2,
+        calculationMethod: calculationMethod,
+        madhab: madhab,
+      );
+      final isha = windows.firstWhere(
+        (window) => window.prayer == 'Isha' && window.prayerDay == yesterday,
+      );
+      final beforeFajr = isha.end.subtract(const Duration(minutes: 1));
+      final afterFajr = isha.end.add(const Duration(minutes: 1));
+      expect(city.localDateAt(beforeFajr), city.localDateAt(afterFajr));
+
+      List<PrayerWindow> windowsFor(DateTime now, DateTime prayerDay) =>
+          windows.where((window) => window.prayerDay == prayerDay).toList();
+
+      Map<PrayerWindow, PrayerStatus> statusesFor(
+        Iterable<PrayerWindow> dayWindows,
+        DateTime now,
+      ) => {
+        for (final window in dayWindows)
+          window: now.isBefore(window.start)
+              ? PrayerStatus.upcoming
+              : !now.isBefore(window.end)
+              ? PrayerStatus.past
+              : PrayerStatus.current,
+      };
+
+      await state.setFirstLaunchCompleted(
+        startedAt: DateTime.utc(2026, 12, 10),
+      );
+
+      final beforeFajrWindows = windowsFor(beforeFajr, isha.prayerDay);
+      await state.syncWithLiveStatus(
+        beforeFajrWindows,
+        statusesFor(beforeFajrWindows, beforeFajr),
+        city: city,
+        calculationMethod: calculationMethod,
+        madhab: madhab,
+        now: beforeFajr,
+      );
+      expect(
+        state.qadaList.any(
+          (item) => item.prayer == 'Isha' && item.date == '2026-12-12',
+        ),
+        isFalse,
+      );
+
+      final currentPrayerDay = city.localDateAt(afterFajr);
+      final afterFajrWindows = windowsFor(afterFajr, currentPrayerDay);
+      await state.syncWithLiveStatus(
+        afterFajrWindows,
+        statusesFor(afterFajrWindows, afterFajr),
+        city: city,
+        calculationMethod: calculationMethod,
+        madhab: madhab,
+        now: afterFajr,
+      );
+
+      expect(
+        state.qadaList.any(
+          (item) => item.prayer == 'Isha' && item.date == '2026-12-12',
+        ),
+        isTrue,
+      );
+    });
+
+    test('clearing automatic Qada preserves missed history across syncs and reloads', () async {
+      final city = starterCities.first;
+      final prayerDay = DateTime.utc(2026, 11, 26);
+      final fajrWindow = PrayerWindow(
+        prayer: 'Fajr',
+        start: DateTime.utc(2026, 11, 26, 5, 0),
+        end: DateTime.utc(2026, 11, 26, 6, 30),
+        prayerDay: prayerDay,
+        islamicMidnight: null,
+        city: city,
+      );
+      final statuses = {fajrWindow: PrayerStatus.past};
+
+      await state.setFirstLaunchCompleted(startedAt: prayerDay);
+      await state.syncWithLiveStatus([fajrWindow], statuses);
+      expect(state.totalPendingQada, 1);
+
+      await state.clearPendingQada();
+      await state.syncWithLiveStatus([fajrWindow], statuses);
+      expect(state.totalPendingQada, 0);
+      expect(state.qadaList.single.isDismissed, isTrue);
+
+      final reloadedState = PrayerTrackerState.forTesting(database);
+      await reloadedState.initialize();
+      await reloadedState.syncWithLiveStatus([fajrWindow], statuses);
+      expect(reloadedState.totalPendingQada, 0);
+      expect(reloadedState.qadaList.single.isDismissed, isTrue);
+      expect((await database.getAllRecords()).single.dismissed, isTrue);
+    });
+
     test(
-      'cleared automatic Qada stays cleared across syncs and reloads',
+      'recreates missed history from markers left by the old clear behavior',
       () async {
         final city = starterCities.first;
         final prayerDay = DateTime.utc(2026, 11, 26);
         final fajrWindow = PrayerWindow(
           prayer: 'Fajr',
-          start: DateTime.utc(2026, 11, 26, 5, 0),
+          start: DateTime.utc(2026, 11, 26, 5),
           end: DateTime.utc(2026, 11, 26, 6, 30),
           prayerDay: prayerDay,
           islamicMidnight: null,
@@ -327,16 +431,18 @@ void main() {
 
         await state.setFirstLaunchCompleted(startedAt: prayerDay);
         await state.syncWithLiveStatus([fajrWindow], statuses);
-        expect(state.totalPendingQada, 1);
-
+        final deletedRecordId = state.qadaList.single.recordId!;
         await state.clearPendingQada();
-        await state.syncWithLiveStatus([fajrWindow], statuses);
-        expect(state.totalPendingQada, 0);
+        await database.deleteRecord(deletedRecordId);
 
-        final reloadedState = PrayerTrackerState.forTesting(database);
-        await reloadedState.initialize();
-        await reloadedState.syncWithLiveStatus([fajrWindow], statuses);
-        expect(reloadedState.totalPendingQada, 0);
+        final upgradedState = PrayerTrackerState.forTesting(database);
+        await upgradedState.initialize();
+        await upgradedState.syncWithLiveStatus([fajrWindow], statuses);
+
+        expect(upgradedState.totalPendingQada, 0);
+        expect(upgradedState.qadaList, hasLength(1));
+        expect(upgradedState.qadaList.single.isDismissed, isTrue);
+        expect((await database.getAllRecords()).single.dismissed, isTrue);
       },
     );
 

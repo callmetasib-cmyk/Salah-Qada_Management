@@ -55,7 +55,7 @@ class _QadaScreenState extends State<QadaScreen> {
       builder: (context, _) {
         final tracker = PrayerTrackerState.instance;
         final pending = tracker.qadaList
-            .where((item) => !item.isMadeUp)
+            .where((item) => !item.isMadeUp && !item.isDismissed)
             .toList();
         final grouped = {
           for (final prayer in const [
@@ -395,7 +395,7 @@ class _QadaScreenState extends State<QadaScreen> {
                       builder: (dialogContext) => AlertDialog(
                         title: const Text('Clear pending Qada?'),
                         content: Text(
-                          'This will permanently remove all ${pending.length} pending Qada entries. They will not be marked as completed, and completed Qada history will remain.',
+                          'This removes all ${pending.length} pending entries from your Qada mission without marking them completed. Dated missed prayers will remain in History. Manually added entries without dates will be deleted.',
                         ),
                         actions: [
                           TextButton(

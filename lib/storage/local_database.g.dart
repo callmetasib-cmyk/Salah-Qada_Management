@@ -66,6 +66,21 @@ class $PrayerRecordsTable extends PrayerRecords
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _dismissedMeta = const VerificationMeta(
+    'dismissed',
+  );
+  @override
+  late final GeneratedColumn<bool> dismissed = GeneratedColumn<bool>(
+    'dismissed',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("dismissed" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -106,6 +121,7 @@ class $PrayerRecordsTable extends PrayerRecords
     prayerDay,
     source,
     completed,
+    dismissed,
     createdAt,
     completedAt,
     planDay,
@@ -153,6 +169,12 @@ class $PrayerRecordsTable extends PrayerRecords
       context.handle(
         _completedMeta,
         completed.isAcceptableOrUnknown(data['completed']!, _completedMeta),
+      );
+    }
+    if (data.containsKey('dismissed')) {
+      context.handle(
+        _dismissedMeta,
+        dismissed.isAcceptableOrUnknown(data['dismissed']!, _dismissedMeta),
       );
     }
     if (data.containsKey('created_at')) {
@@ -207,6 +229,10 @@ class $PrayerRecordsTable extends PrayerRecords
         DriftSqlType.bool,
         data['${effectivePrefix}completed'],
       )!,
+      dismissed: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}dismissed'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -234,6 +260,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
   final String prayerDay;
   final String source;
   final bool completed;
+  final bool dismissed;
   final DateTime createdAt;
   final DateTime? completedAt;
   final String? planDay;
@@ -243,6 +270,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
     required this.prayerDay,
     required this.source,
     required this.completed,
+    required this.dismissed,
     required this.createdAt,
     this.completedAt,
     this.planDay,
@@ -255,6 +283,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
     map['prayer_day'] = Variable<String>(prayerDay);
     map['source'] = Variable<String>(source);
     map['completed'] = Variable<bool>(completed);
+    map['dismissed'] = Variable<bool>(dismissed);
     map['created_at'] = Variable<DateTime>(createdAt);
     if (!nullToAbsent || completedAt != null) {
       map['completed_at'] = Variable<DateTime>(completedAt);
@@ -272,6 +301,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
       prayerDay: Value(prayerDay),
       source: Value(source),
       completed: Value(completed),
+      dismissed: Value(dismissed),
       createdAt: Value(createdAt),
       completedAt: completedAt == null && nullToAbsent
           ? const Value.absent()
@@ -293,6 +323,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
       prayerDay: serializer.fromJson<String>(json['prayerDay']),
       source: serializer.fromJson<String>(json['source']),
       completed: serializer.fromJson<bool>(json['completed']),
+      dismissed: serializer.fromJson<bool>(json['dismissed']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
       planDay: serializer.fromJson<String?>(json['planDay']),
@@ -307,6 +338,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
       'prayerDay': serializer.toJson<String>(prayerDay),
       'source': serializer.toJson<String>(source),
       'completed': serializer.toJson<bool>(completed),
+      'dismissed': serializer.toJson<bool>(dismissed),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'planDay': serializer.toJson<String?>(planDay),
@@ -319,6 +351,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
     String? prayerDay,
     String? source,
     bool? completed,
+    bool? dismissed,
     DateTime? createdAt,
     Value<DateTime?> completedAt = const Value.absent(),
     Value<String?> planDay = const Value.absent(),
@@ -328,6 +361,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
     prayerDay: prayerDay ?? this.prayerDay,
     source: source ?? this.source,
     completed: completed ?? this.completed,
+    dismissed: dismissed ?? this.dismissed,
     createdAt: createdAt ?? this.createdAt,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     planDay: planDay.present ? planDay.value : this.planDay,
@@ -339,6 +373,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
       prayerDay: data.prayerDay.present ? data.prayerDay.value : this.prayerDay,
       source: data.source.present ? data.source.value : this.source,
       completed: data.completed.present ? data.completed.value : this.completed,
+      dismissed: data.dismissed.present ? data.dismissed.value : this.dismissed,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       completedAt: data.completedAt.present
           ? data.completedAt.value
@@ -355,6 +390,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
           ..write('prayerDay: $prayerDay, ')
           ..write('source: $source, ')
           ..write('completed: $completed, ')
+          ..write('dismissed: $dismissed, ')
           ..write('createdAt: $createdAt, ')
           ..write('completedAt: $completedAt, ')
           ..write('planDay: $planDay')
@@ -369,6 +405,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
     prayerDay,
     source,
     completed,
+    dismissed,
     createdAt,
     completedAt,
     planDay,
@@ -382,6 +419,7 @@ class PrayerRecord extends DataClass implements Insertable<PrayerRecord> {
           other.prayerDay == this.prayerDay &&
           other.source == this.source &&
           other.completed == this.completed &&
+          other.dismissed == this.dismissed &&
           other.createdAt == this.createdAt &&
           other.completedAt == this.completedAt &&
           other.planDay == this.planDay);
@@ -393,6 +431,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
   final Value<String> prayerDay;
   final Value<String> source;
   final Value<bool> completed;
+  final Value<bool> dismissed;
   final Value<DateTime> createdAt;
   final Value<DateTime?> completedAt;
   final Value<String?> planDay;
@@ -402,6 +441,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
     this.prayerDay = const Value.absent(),
     this.source = const Value.absent(),
     this.completed = const Value.absent(),
+    this.dismissed = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.planDay = const Value.absent(),
@@ -412,6 +452,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
     required String prayerDay,
     required String source,
     this.completed = const Value.absent(),
+    this.dismissed = const Value.absent(),
     required DateTime createdAt,
     this.completedAt = const Value.absent(),
     this.planDay = const Value.absent(),
@@ -425,6 +466,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
     Expression<String>? prayerDay,
     Expression<String>? source,
     Expression<bool>? completed,
+    Expression<bool>? dismissed,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? completedAt,
     Expression<String>? planDay,
@@ -435,6 +477,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
       if (prayerDay != null) 'prayer_day': prayerDay,
       if (source != null) 'source': source,
       if (completed != null) 'completed': completed,
+      if (dismissed != null) 'dismissed': dismissed,
       if (createdAt != null) 'created_at': createdAt,
       if (completedAt != null) 'completed_at': completedAt,
       if (planDay != null) 'plan_day': planDay,
@@ -447,6 +490,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
     Value<String>? prayerDay,
     Value<String>? source,
     Value<bool>? completed,
+    Value<bool>? dismissed,
     Value<DateTime>? createdAt,
     Value<DateTime?>? completedAt,
     Value<String?>? planDay,
@@ -457,6 +501,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
       prayerDay: prayerDay ?? this.prayerDay,
       source: source ?? this.source,
       completed: completed ?? this.completed,
+      dismissed: dismissed ?? this.dismissed,
       createdAt: createdAt ?? this.createdAt,
       completedAt: completedAt ?? this.completedAt,
       planDay: planDay ?? this.planDay,
@@ -481,6 +526,9 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
     if (completed.present) {
       map['completed'] = Variable<bool>(completed.value);
     }
+    if (dismissed.present) {
+      map['dismissed'] = Variable<bool>(dismissed.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -501,6 +549,7 @@ class PrayerRecordsCompanion extends UpdateCompanion<PrayerRecord> {
           ..write('prayerDay: $prayerDay, ')
           ..write('source: $source, ')
           ..write('completed: $completed, ')
+          ..write('dismissed: $dismissed, ')
           ..write('createdAt: $createdAt, ')
           ..write('completedAt: $completedAt, ')
           ..write('planDay: $planDay')
@@ -739,6 +788,7 @@ typedef $$PrayerRecordsTableCreateCompanionBuilder =
       required String prayerDay,
       required String source,
       Value<bool> completed,
+      Value<bool> dismissed,
       required DateTime createdAt,
       Value<DateTime?> completedAt,
       Value<String?> planDay,
@@ -750,6 +800,7 @@ typedef $$PrayerRecordsTableUpdateCompanionBuilder =
       Value<String> prayerDay,
       Value<String> source,
       Value<bool> completed,
+      Value<bool> dismissed,
       Value<DateTime> createdAt,
       Value<DateTime?> completedAt,
       Value<String?> planDay,
@@ -786,6 +837,11 @@ class $$PrayerRecordsTableFilterComposer
 
   ColumnFilters<bool> get completed => $composableBuilder(
     column: $table.completed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get dismissed => $composableBuilder(
+    column: $table.dismissed,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -839,6 +895,11 @@ class $$PrayerRecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get dismissed => $composableBuilder(
+    column: $table.dismissed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -878,6 +939,9 @@ class $$PrayerRecordsTableAnnotationComposer
 
   GeneratedColumn<bool> get completed =>
       $composableBuilder(column: $table.completed, builder: (column) => column);
+
+  GeneratedColumn<bool> get dismissed =>
+      $composableBuilder(column: $table.dismissed, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -929,6 +993,7 @@ class $$PrayerRecordsTableTableManager
                 Value<String> prayerDay = const Value.absent(),
                 Value<String> source = const Value.absent(),
                 Value<bool> completed = const Value.absent(),
+                Value<bool> dismissed = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<String?> planDay = const Value.absent(),
@@ -938,6 +1003,7 @@ class $$PrayerRecordsTableTableManager
                 prayerDay: prayerDay,
                 source: source,
                 completed: completed,
+                dismissed: dismissed,
                 createdAt: createdAt,
                 completedAt: completedAt,
                 planDay: planDay,
@@ -949,6 +1015,7 @@ class $$PrayerRecordsTableTableManager
                 required String prayerDay,
                 required String source,
                 Value<bool> completed = const Value.absent(),
+                Value<bool> dismissed = const Value.absent(),
                 required DateTime createdAt,
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<String?> planDay = const Value.absent(),
@@ -958,6 +1025,7 @@ class $$PrayerRecordsTableTableManager
                 prayerDay: prayerDay,
                 source: source,
                 completed: completed,
+                dismissed: dismissed,
                 createdAt: createdAt,
                 completedAt: completedAt,
                 planDay: planDay,
