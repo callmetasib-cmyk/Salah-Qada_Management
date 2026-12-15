@@ -54,13 +54,13 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
   Widget build(BuildContext context) {
     // "Pillars"-inspired soothing, minimal Islamic aesthetic:
     const primaryGreen = Color(0xFF1B4D3E);
-    const surfaceCanvas = Color(0xFFF9F9F6);
-    const lightSurface = Color(0xFFFCFCFA);
+    const surfaceCanvas = Color(0xFFF3EBDD);
+    const lightSurface = Color(0xFFFCF8F0);
 
-    // Dark mode palette: Deep charcoal/slate with rich jade highlights
-    const darkPrimary = Color(0xFF5BA48A);
-    const darkBackground = Color(0xFF121614);
-    const darkSurface = Color(0xFF1C221F);
+    // Dark mode palette: near-black charcoal with jade highlights.
+    const darkPrimary = Color(0xFF70B596);
+    const darkBackground = Color(0xFF080B09);
+    const darkSurface = Color(0xFF101612);
 
     return MaterialApp(
       title: 'QadaPath',
@@ -71,10 +71,10 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
           seedColor: primaryGreen,
           primary: primaryGreen,
           surface: surfaceCanvas,
-          surfaceContainerLowest: lightSurface,
-          surfaceContainerLow: const Color(0xFFF3F5F2),
-          surfaceContainer: const Color(0xFFECEFEA),
-          surfaceContainerHigh: const Color(0xFFE5E9E2),
+          surfaceContainerLowest: const Color(0xFFFFFDF8),
+          surfaceContainerLow: const Color(0xFFF6F0E5),
+          surfaceContainer: const Color(0xFFEEE6D8),
+          surfaceContainerHigh: const Color(0xFFE6DCCB),
           brightness: Brightness.light,
         ),
         scaffoldBackgroundColor: surfaceCanvas,
@@ -149,7 +149,7 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFFF3F5F2),
+          fillColor: const Color(0xFFF6F0E5),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 12,
@@ -222,9 +222,9 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
           primary: darkPrimary,
           surface: darkBackground,
           surfaceContainerLowest: darkSurface,
-          surfaceContainerLow: const Color(0xFF232B27),
-          surfaceContainer: const Color(0xFF2A342F),
-          surfaceContainerHigh: const Color(0xFF333E38),
+          surfaceContainerLow: const Color(0xFF151D18),
+          surfaceContainer: const Color(0xFF1A241E),
+          surfaceContainerHigh: const Color(0xFF222D26),
           brightness: Brightness.dark,
         ),
         scaffoldBackgroundColor: darkBackground,
@@ -299,7 +299,7 @@ class _SalahQadaAppState extends State<SalahQadaApp> {
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFF242C28),
+          fillColor: const Color(0xFF151D18),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 12,

@@ -8,6 +8,21 @@ void main() {
   setUpAll(() {
     tzdata.initializeTimeZones();
   });
+
+  testWidgets('uses parchment light and deep dark theme palettes', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const SalahQadaApp());
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.theme!.scaffoldBackgroundColor, const Color(0xFFF3EBDD));
+    expect(app.theme!.cardTheme.color, const Color(0xFFFCF8F0));
+    expect(app.darkTheme!.scaffoldBackgroundColor, const Color(0xFF080B09));
+    expect(app.darkTheme!.cardTheme.color, const Color(0xFF101612));
+  });
+
   testWidgets('renders the QadaPath home shell', (WidgetTester tester) async {
     await tester.pumpWidget(const SalahQadaApp());
     await tester.pump(const Duration(seconds: 1));
